@@ -41,15 +41,12 @@ class VoucherService
         if ($cash > 0 && !$treasuryAccNo) {
             throw new \RuntimeException('حساب الصندوق أو البنك مطلوب');
         }
-
         if ($goldWeight > 0 && !$storeAccNo) {
             throw new \RuntimeException('الحساب المحاسبي للمخزن غير مربوط');
         }
-
         if ($goldWeight > 0 && !$karatId) {
             throw new \RuntimeException('عيار الذهب مطلوب');
         }
-
         if ($cash <= 0 && $goldWeight <= 0) {
             throw new \RuntimeException('يجب إدخال مبلغ نقدي أو وزن ذهب');
         }
@@ -61,10 +58,7 @@ class VoucherService
                 $treasuryAccNo,
                 $isReceipt ? $cash : 0,
                 $isReceipt ? 0 : $cash,
-                0,
-                0,
-                null,
-                $costCenterId,
+                0, 0, null, $costCenterId,
                 'الصندوق/البنك'
             );
         }
@@ -76,8 +70,7 @@ class VoucherService
                 $isReceipt ? 0 : $goldAmount,
                 $isReceipt ? $goldWeight : 0,
                 $isReceipt ? 0 : $goldWeight,
-                $karatId,
-                $costCenterId,
+                $karatId, $costCenterId,
                 'المخزون الذهبي'
             );
         }
@@ -95,14 +88,12 @@ class VoucherService
 
         $debit = round(collect($lines)->sum('debit_amount'), 2);
         $credit = round(collect($lines)->sum('credit_amount'), 2);
-
         if ($debit !== $credit) {
             throw new \RuntimeException("قيد السند غير متوازن: المدين {$debit} والدائن {$credit}");
         }
 
         $goldDebit = round(collect($lines)->sum('gold_debit'), 3);
         $goldCredit = round(collect($lines)->sum('gold_credit'), 3);
-
         if ($goldDebit !== $goldCredit) {
             throw new \RuntimeException('وزن الذهب في القيد غير متوازن');
         }
@@ -122,17 +113,21 @@ class VoucherService
     ): array {
         return [
             'account_acc_no' => $accNo,
-            'debit_amount' => $debit,
-            'credit_amount' => $credit,
-            'gold_debit' => $goldDebit,
-            'gold_credit' => $goldCredit,
-            'karat_id' => $karatId,
+            'debit_amount'   => $debit,
+            'credit_amount'  => $credit,
+            'gold_debit'     => $goldDebit,
+            'gold_credit'    => $goldCredit,
+            'karat_id'       => $karatId,
             'cost_center_id' => $costCenterId,
-            'description' => $desc,
+            'description'    => $desc,
         ];
     }
 
-   public function resolveLines(string $typeCode, int $companyId, array $voucher): array
+    /**
+     * ✅ بدون تحويل — التحويل يتم في MasterService::mapLinesToDetails
+     *    نُمرّر العيار الأصلي والوزن الأصلي
+     */
+    public function resolveLines(string $typeCode, int $companyId, array $voucher): array
     {
         $branchId = (int)($voucher['branch_id'] ?? 1);
         $userId   = (int)($voucher['user_id'] ?? auth()->id() ?? 1);
@@ -170,24 +165,25 @@ class VoucherService
         $lines = $this->resolveLines($typeCode, $companyId, $voucher);
 
         $res = $this->master->createJournalEntry([
-            'company_id' => $companyId,
-            'branch_id' => $branchId,
-            'journal_date' => $voucher['doc_date'],
+            'company_id'       => $companyId,
+            'branch_id'        => $branchId,
+            'journal_date'     => $voucher['doc_date'],
             'document_type_id' => $documentTypeId,
-            'document_id' => $documentId,
-            'currency_id' => $voucher['currency_id'] ?? null,
-            'exchange_rate' => $voucher['exchange_rate'] ?? 1,
+            'document_id'      => $documentId,
+            'currency_id'      => $voucher['currency_id'] ?? null,
+            'exchange_rate'    => $voucher['exchange_rate'] ?? 1,
             'transaction_type' => $voucher['transaction_type'] ?? 'cash',
-            'description' => $voucher['description'] ?? null,
-            'status' => 'posted',
-            'user_id' => $voucher['user_id'] ?? null,
+            'description'      => $voucher['description'] ?? null,
+            'status'           => 'posted',
+            'user_id'          => $voucher['user_id'] ?? null,
         ], $lines);
 
         if (!$res['success']) {
             throw new \RuntimeException($res['message'] ?? 'فشل إنشاء القيد');
         }
 
-        $journal = JournalEntry::with('details')->where('company_id', $companyId)
+        $journal = JournalEntry::with('details')
+            ->where('company_id', $companyId)
             ->find($res['data']['id']);
 
         if (!$journal) throw new \RuntimeException('تعذر استرجاع القيد المحاسبي');

@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\BankController;
 use App\Http\Controllers\Api\CompanyInfoController;
 use App\Http\Controllers\Api\BranchController;
 use App\Http\Controllers\Api\CompanyController;
+use App\Http\Controllers\Api\CompanySettingController;
 use App\Http\Controllers\Api\CostCenterController;
 use App\Http\Controllers\Api\CurrencyController;
 use App\Http\Controllers\Api\DashboardController;
@@ -79,7 +80,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('permission:companies.delete')->delete('/companies/{id}/force', [CompanyController::class, 'forceDelete'])->whereNumber('id');
     Route::middleware('permission:companies.view')->post   ('/companies/{id}/impersonate', [CompanyController::class, 'impersonate'])->whereNumber('id');
 
-
+    // ==================== إعدادات الشركة ====================
+    Route::middleware('permission:settings.manage')->group(function () {
+        Route::get('/company-settings', [CompanySettingController::class, 'show']);
+        Route::put('/company-settings', [CompanySettingController::class, 'update']);
+    });
 
 
     Route::middleware('permission:companies.create')->post  ('/companies', [CompanyController::class, 'store']);

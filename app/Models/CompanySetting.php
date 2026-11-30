@@ -2,19 +2,15 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Cache;
 
 class CompanySetting extends Model
 {
-    use HasFactory;
-
     protected $table = 'company_settings';
 
     protected $fillable = [
         'company_id',
-
-        // الافتراضيات المرتبطة بـ ID
         'default_branch_id',
         'default_user_id',
         'default_store_id',
@@ -32,8 +28,6 @@ class CompanySetting extends Model
         'default_tax_id',
         'default_fiscal_year_id',
         'default_cost_center_id',
-
-        // الافتراضيات النصية والأنواع والأسماء
         'company_currency',
         'default_gold_type',
         'default_item_type',
@@ -47,8 +41,6 @@ class CompanySetting extends Model
         'voucher_prefix_receipt',
         'voucher_prefix_payment',
         'journal_prefix',
-
-        // الضرائب والحسابات والطباعة
         'tax_enabled',
         'default_tax_rate',
         'auto_assign_store_by_karat',
@@ -56,8 +48,6 @@ class CompanySetting extends Model
         'allow_negative_gold',
         'print_show_tax',
         'print_notes',
-
-        // إعدادات الإشعارات وتنبيهات الأجور
         'notifications_enabled',
         'wage_notifications_enabled',
         'wage_notify_after_days',
@@ -67,48 +57,74 @@ class CompanySetting extends Model
         'wage_notify_message',
         'invoice_notifications_enabled',
         'voucher_notifications_enabled',
-
-        // حقل نصي عام
         'custom_note',
     ];
 
     protected $casts = [
-        'company_id'                    => 'integer',
-        'default_branch_id'             => 'integer',
-        'default_user_id'               => 'integer',
-        'default_store_id'              => 'integer',
-        'default_pure_store_id'         => 'integer',
-        'default_scrap_store_id'        => 'integer',
-        'default_worked_store_id'       => 'integer',
-        'default_item_id'               => 'integer',
-        'default_karat_id'              => 'integer',
-        'default_category_id'           => 'integer',
-        'default_safe_id'               => 'integer',
-        'default_bank_id'               => 'integer',
-        'default_customer_id'           => 'integer',
-        'default_supplier_id'           => 'integer',
-        'base_currency_id'              => 'integer',
-        'default_tax_id'                => 'integer',
-        'default_fiscal_year_id'        => 'integer',
-        'default_cost_center_id'        => 'integer',
-
-        'tax_enabled'                   => 'boolean',
-        'default_tax_rate'              => 'decimal:4',
-        'auto_assign_store_by_karat'    => 'boolean',
-        'allow_negative_stock'          => 'boolean',
-        'allow_negative_gold'           => 'boolean',
-        'print_show_tax'                => 'boolean',
-
-        'notifications_enabled'         => 'boolean',
-        'wage_notifications_enabled'    => 'boolean',
-        'wage_notify_after_days'        => 'integer',
-        'wage_notify_after_hours'       => 'integer',
+        'company_id' => 'integer',
+        'default_branch_id' => 'integer',
+        'default_user_id' => 'integer',
+        'default_store_id' => 'integer',
+        'default_pure_store_id' => 'integer',
+        'default_scrap_store_id' => 'integer',
+        'default_worked_store_id' => 'integer',
+        'default_item_id' => 'integer',
+        'default_karat_id' => 'integer',
+        'default_category_id' => 'integer',
+        'default_safe_id' => 'integer',
+        'default_bank_id' => 'integer',
+        'default_customer_id' => 'integer',
+        'default_supplier_id' => 'integer',
+        'base_currency_id' => 'integer',
+        'default_tax_id' => 'integer',
+        'default_fiscal_year_id' => 'integer',
+        'default_cost_center_id' => 'integer',
+        'default_tax_rate' => 'decimal:2',
+        'tax_enabled' => 'boolean',
+        'auto_assign_store_by_karat' => 'boolean',
+        'allow_negative_stock' => 'boolean',
+        'allow_negative_gold' => 'boolean',
+        'print_show_tax' => 'boolean',
+        'notifications_enabled' => 'boolean',
+        'wage_notifications_enabled' => 'boolean',
+        'wage_notify_after_days' => 'integer',
+        'wage_notify_after_hours' => 'integer',
         'invoice_notifications_enabled' => 'boolean',
         'voucher_notifications_enabled' => 'boolean',
     ];
 
-    public function company()
+    public static function cacheKey(int $companyId): string
     {
-        return $this->belongsTo(Company::class, 'company_id');
+        return "company_settings:{$companyId}";
+    }
+
+    public static function forgetCache(int $companyId): void
+    {
+        Cache::forget(static::cacheKey($companyId));
+    }
+
+    public static function getCachedForCompany(int $companyId, int $ttlSeconds = 3600): self
+    {
+        return Cache::remember(
+            static::cacheKey($companyId),
+            $ttlSeconds,
+            function () use ($companyId) {
+                return static::firstOrCreate(
+                    ['company_id' => $companyId],
+                    ['company_id' => $companyId]
+                );
+            }
+        );
+    }
+
+    protected static function booted(): void
+    {
+        static::saved(function (self $model) {
+            static::forgetCache((int) $model->company_id);
+        });
+
+        static::deleted(function (self $model) {
+            static::forgetCache((int) $model->company_id);
+        });
     }
 }

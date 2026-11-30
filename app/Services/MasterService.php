@@ -5,10 +5,12 @@ namespace App\Services;
 use App\Models\Account;
 use App\Models\Branch;
 use App\Models\Company;
+use App\Models\CompanySetting;
 use App\Models\CostCenter;
 use App\Models\DocumentType;
 use App\Models\JournalEntry;
 use App\Models\JournalEntryDetail;
+use App\Models\Karat;
 use App\Models\User;
 
 use App\Services\Concerns\ApiResponse;
@@ -866,26 +868,88 @@ class MasterService
     //                        دوال مساعدة داخلية
     // ============================================================
 
-    private function mapLinesToDetails(JournalEntry $journal, array $lines): array
+    public function mapLinesToDetails(JournalEntry $journal, array $lines): array
     {
-        return array_map(fn($line) => [
-            'company_id'    => $journal->company_id,
-            'branch_id'     => $journal->branch_id,
-            'account_id'    => $line['account_id'],
-            'cost_center_id' => $line['cost_center_id'] ?? null,
-            'currency_id'   => $line['currency_id']   ?? $journal->currency_id,
-            'exchange_rate' => $line['exchange_rate'] ?? $journal->exchange_rate,
-            'debit_amount'  => $line['debit_amount']  ?? 0,
-            'credit_amount' => $line['credit_amount'] ?? 0,
-            'gold_debit'    => $line['gold_debit']    ?? 0,
-            'gold_credit'   => $line['gold_credit']   ?? 0,
-            'karat_id'      => $line['karat_id']      ?? null,
-            'silver_debit'    => $line['silver_debit']    ?? 0,
-            'silver_credit'   => $line['silver_credit']   ?? 0,
-            'silver_karat_id' => $line['silver_karat_id'] ?? null,
-            'description'   => $line['description']   ?? null,
-            'user_id'       => $journal->user_id,
-        ], $lines);
+
+        $defaultKaratId = $this->getDefaultKaratId((int) $journal->company_id);
+
+        return array_map(function ($line) use ($journal, $defaultKaratId) {
+            $goldDebit  = (float) ($line['gold_debit']  ?? 0);
+            $goldCredit = (float) ($line['gold_credit'] ?? 0);
+            $karatId    = $line['karat_id'] ?? null;
+
+
+            if ($defaultKaratId && $karatId && ($goldDebit > 0 || $goldCredit > 0)) {
+                try {
+                    if ($goldDebit > 0) {
+                        $goldDebit = $this->calibrateGoldWeight(
+                            (int) $journal->company_id,
+                            (int) $karatId,
+                            $goldDebit
+                        );
+                    }
+                    if ($goldCredit > 0) {
+                        $goldCredit = $this->calibrateGoldWeight(
+                            (int) $journal->company_id,
+                            (int) $karatId,
+                            $goldCredit
+                        );
+                    }
+                    $karatId = $defaultKaratId;
+                } catch (Throwable $e) {
+                    Log::warning('mapLinesToDetails calibrate: ' . $e->getMessage());
+                    // fallback — الوزن الأصلي
+                }
+            }
+
+            return [
+                'company_id'      => $journal->company_id,
+                'branch_id'       => $journal->branch_id,
+                'account_id'      => $line['account_id'],
+                'journal_id'      => $journal->id,
+                'cost_center_id'  => $line['cost_center_id'] ?? null,
+                'currency_id'     => $line['currency_id']   ?? $journal->currency_id,
+                'exchange_rate'   => $line['exchange_rate'] ?? $journal->exchange_rate,
+                
+                'debit_amount'    => $line['debit_amount']  ?? 0,
+                'credit_amount'   => $line['credit_amount'] ?? 0,
+                'gold_debit'      => $goldDebit,       // ✅ الوزن المعاير
+                'gold_credit'     => $goldCredit,      // ✅ الوزن المعاير
+                'karat_id'        => $karatId,         // ✅ العيار الافتراضي
+                'silver_debit'    => $line['silver_debit']    ?? 0,
+                'silver_credit'   => $line['silver_credit']   ?? 0,
+                'silver_karat_id' => $line['silver_karat_id'] ?? null,
+                'description'     => $line['description']     ?? null,
+                'user_id'         => $journal->user_id,
+            ];
+        }, $lines);
+    }
+
+
+   public function getDefaultKaratId(int $companyId): ?int
+    {
+        $settings = CompanySetting::where('company_id', $companyId)->first();
+        if (!$settings) return null;
+
+        // 1. الاعتماد على الـ ID مباشرة (أضمن)
+        if (!empty($settings->default_karat_id)) {
+            $exists = Karat::where('company_id', $companyId)
+                ->where('id', $settings->default_karat_id)
+                ->where('is_active', 1)
+                ->exists();
+            if ($exists) {
+                return (int) $settings->default_karat_id;
+            }
+        }
+
+        // 2. fallback: مطابقة الاسم
+        $defaultName = trim((string) ($settings->default_karat_name ?? ''));
+        if ($defaultName === '') return null;
+
+        return Karat::where('company_id', $companyId)
+            ->where('is_active', 1)
+            ->whereRaw('TRIM(name) = ?', [$defaultName])
+            ->value('id');
     }
 
     /**
@@ -904,4 +968,40 @@ class MasterService
         }
         return false;
     }
+
+
+
+
+    public function calibrateGoldWeight(
+        int $companyId,
+        int $karatId,
+        float $weight
+    ): float {
+        try {
+            $weight = (float) $weight;
+            if ($weight <= 0) return 0.0;
+
+            $defaultKaratId = $this->getDefaultKaratId($companyId);
+            if (!$defaultKaratId) return round($weight, 3);
+
+            $defaultKarat = Karat::where('company_id', $companyId)->find($defaultKaratId);
+            $defaultKaratNum = (float) ($defaultKarat->name ?? 0);
+            if ($defaultKaratNum <= 0) return round($weight, 3);
+
+            $selectedKarat = Karat::where('company_id', $companyId)->find($karatId);
+            $selectedKaratNum = (float) ($selectedKarat->name ?? 0);
+            if ($selectedKaratNum <= 0) return round($weight, 3);
+
+            if (abs($selectedKaratNum - $defaultKaratNum) < 0.0001) {
+                return round($weight, 3);
+            }
+
+            return round($weight * ($selectedKaratNum / $defaultKaratNum), 3);
+        } catch (Throwable $e) {
+            Log::warning('calibrateGoldWeight: ' . $e->getMessage());
+            return round((float) $weight, 3);
+        }
+    }
+
+
 }

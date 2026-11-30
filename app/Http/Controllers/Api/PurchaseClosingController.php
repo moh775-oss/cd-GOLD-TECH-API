@@ -31,7 +31,6 @@ class PurchaseClosingController extends Controller
     public function options(Request $request)
     {
         $companyId = $request->user()->company_id;
-
         try {
             return response()->json([
                 'success' => true, 'code' => 200, 'message' => 'تم الجلب',
@@ -41,12 +40,11 @@ class PurchaseClosingController extends Controller
                         ->where('contact_type', self::CONTACT_TYPE)
                         ->orderBy('id', 'asc')
                         ->get(['id', 'name', 'acc_no', 'contact_type', 'balance']),
-
                     'karats' => Karat::where('company_id', $companyId)
-                            ->where('is_active', 1)
-                            ->orderByRaw("CASE WHEN TRIM(name) = '21' THEN 0 ELSE 1 END ASC")
-                            ->orderBy('id', 'asc')
-                            ->get(['id', 'name', 'the_value']),
+                        ->where('is_active', 1)
+                        ->orderByRaw("CASE WHEN TRIM(name) = '21' THEN 0 ELSE 1 END ASC")
+                        ->orderBy('id', 'asc')
+                        ->get(['id', 'name', 'the_value']),
                     'users' => \App\Models\User::where('company_id', $companyId)
                         ->where('is_active', 1)
                         ->orderBy('id', 'asc')
@@ -81,10 +79,8 @@ class PurchaseClosingController extends Controller
         ')->first();
 
         $nav = [
-            'current_page' => $page,
-            'per_page'     => $perPage,
-            'total'        => $total,
-            'last_page'    => (int)ceil($total / $perPage),
+            'current_page' => $page, 'per_page' => $perPage,
+            'total' => $total, 'last_page' => (int)ceil($total / $perPage),
         ];
         if ($items->isNotEmpty()) {
             $nav = array_merge($nav, $this->navigation($q, $items->first()->id, 'id'));
@@ -92,10 +88,7 @@ class PurchaseClosingController extends Controller
 
         return response()->json([
             'success' => true, 'message' => 'تم الجلب',
-            'data'    => $items,
-            'meta'    => $nav,
-            'totals'  => $totals,
-            'code'    => 200,
+            'data' => $items, 'meta' => $nav, 'totals' => $totals, 'code' => 200,
         ]);
     }
 
@@ -118,19 +111,13 @@ class PurchaseClosingController extends Controller
 
         return response()->json([
             'success' => true, 'message' => 'تم الجلب',
-            'data' => array_merge($row->toArray(), ['nav' => $nav]),
-            'code' => 200,
+            'data' => array_merge($row->toArray(), ['nav' => $nav]), 'code' => 200,
         ]);
     }
 
     public function create(Request $request)
     {
-        return response()->json([
-            'success' => true,
-            'message' => 'جاهز لإنشاء تسكير مشتريات',
-            'data'    => null,
-            'code'    => 200,
-        ]);
+        return response()->json(['success' => true, 'message' => 'جاهز', 'data' => null, 'code' => 200]);
     }
 
     public function store(Request $request)
@@ -144,7 +131,7 @@ class PurchaseClosingController extends Controller
 
         try {
             $row = DB::transaction(function () use ($request, $data, $companyId, $docTypeId) {
-                $data = $this->normalize($data, $companyId);
+                $data = $this->closings->normalizeClosingPayload($data, $companyId);
 
                 $docNoRes = $this->master->generateDocNo($companyId, (int)$data['branch_id'], $docTypeId);
                 if (!$docNoRes['success']) throw new \RuntimeException($docNoRes['message']);
@@ -153,7 +140,7 @@ class PurchaseClosingController extends Controller
                 $row = PurchaseClosing::create(array_merge($data, [
                     'company_id' => $companyId,
                     'doc_no'     => $docNo,
-                    'user_id' => $data['user_id'] ?? $request->user()->id,
+                    'user_id'    => $data['user_id'] ?? $request->user()->id,
                 ]));
 
                 $row->load('contact');
@@ -167,7 +154,7 @@ class PurchaseClosingController extends Controller
 
             return response()->json([
                 'success' => true, 'message' => 'تم إنشاء تسكير المشتريات',
-                'data'    => $row, 'code' => 201,
+                'data' => $row, 'code' => 201,
             ], 201);
         } catch (Throwable $e) {
             \Log::error('purchase closing store: '.$e->getMessage());
@@ -202,11 +189,12 @@ class PurchaseClosingController extends Controller
                     ->first();
                 if (!$journal) throw new \RuntimeException('القيد المرتبط غير موجود');
 
-                $data = $this->normalize(array_merge($row->getAttributes(), $data), $companyId);
-                unset(
-                    $data['id'], $data['company_id'], $data['doc_no'],
-                    $data['created_at'], $data['updated_at']
+                $data = $this->closings->normalizeClosingPayload(
+                    array_merge($row->getAttributes(), $data),
+                    $companyId
                 );
+                unset($data['id'], $data['company_id'], $data['doc_no'],
+                      $data['created_at'], $data['updated_at']);
 
                 $row->update($data);
                 $row->refresh()->load('contact');
@@ -223,7 +211,8 @@ class PurchaseClosingController extends Controller
                     'doc_date'       => $row->doc_date->format('Y-m-d'),
                 ]), $companyId);
 
-                $journal->details()->createMany($this->mapLinesToDetails($journal, $lines));
+                // ✅ التحويل عبر MasterService
+                $journal->details()->createMany($this->master->mapLinesToDetails($journal, $lines));
 
                 return $row->fresh()->load([
                     'contact', 'karat', 'user',
@@ -233,7 +222,7 @@ class PurchaseClosingController extends Controller
 
             return response()->json([
                 'success' => true, 'message' => 'تم تعديل التسكير',
-                'data'    => $row, 'code' => 200,
+                'data' => $row, 'code' => 200,
             ]);
         } catch (Throwable $e) {
             \Log::error('purchase closing update: '.$e->getMessage());
@@ -256,8 +245,7 @@ class PurchaseClosingController extends Controller
                 $journal = JournalEntry::where('company_id', $companyId)
                     ->where('document_type_id', $docTypeId)
                     ->where('document_id', $row->id)
-                    ->lockForUpdate()
-                    ->first();
+                    ->lockForUpdate()->first();
 
                 if ($journal) {
                     $journal->details()->delete();
@@ -279,9 +267,8 @@ class PurchaseClosingController extends Controller
     public function print(Request $request, int $id)
     {
         $companyId = $request->user()->company_id;
-
-        $row = PurchaseClosing::with(['contact', 'karat', 'user'])->where('company_id', $companyId)->find($id);
-
+        $row = PurchaseClosing::with(['contact', 'karat', 'user'])
+            ->where('company_id', $companyId)->find($id);
         if (!$row) return $this->error('التسكير غير موجود', 404);
 
         return response()->json([
@@ -314,33 +301,6 @@ class PurchaseClosingController extends Controller
         );
     }
 
-    private function mapLinesToDetails(JournalEntry $journal, array $lines): array
-    {
-        return array_map(fn($l) => [
-            'company_id'      => $journal->company_id,
-            'branch_id'       => $journal->branch_id,
-            'account_id'      => $l['account_id'],
-            'cost_center_id'  => $l['cost_center_id'] ?? null,
-            'currency_id'     => $journal->currency_id,
-            'exchange_rate'   => $journal->exchange_rate,
-            'debit_amount'    => $l['debit_amount']    ?? 0,
-            'credit_amount'   => $l['credit_amount']   ?? 0,
-            'gold_debit'      => $l['gold_debit']      ?? 0,
-            'gold_credit'     => $l['gold_credit']     ?? 0,
-            'karat_id'        => $l['karat_id']        ?? null,
-            'silver_debit'    => 0,
-            'silver_credit'   => 0,
-            'silver_karat_id' => null,
-            'description'     => $l['description']     ?? null,
-            'user_id'         => $journal->user_id,
-        ], $lines);
-    }
-
-    private function normalize(array $data, int $companyId): array
-    {
-        return $this->closings->normalizeClosingPayload($data, $companyId);
-    }
-
     private function applyFilters($q, Request $r): void
     {
         if ($r->filled('branch_id'))        $q->where('branch_id', $r->branch_id);
@@ -354,7 +314,6 @@ class PurchaseClosingController extends Controller
 
         if ($r->filled('min_amount'))       $q->where('total_amount', '>=', (float)$r->min_amount);
         if ($r->filled('max_amount'))       $q->where('total_amount', '<=', (float)$r->max_amount);
-
         if ($r->filled('min_weight'))       $q->where('net_weight', '>=', (float)$r->min_weight);
         if ($r->filled('max_weight'))       $q->where('net_weight', '<=', (float)$r->max_weight);
 
@@ -392,11 +351,10 @@ class PurchaseClosingController extends Controller
                         ->where('contact_type', self::CONTACT_TYPE),
                 ],
                 'user_id' => [
-                        'nullable',
-                        'integer',
-                        Rule::exists('users', 'id')
-                            ->where('company_id', $companyId)
-                            ->where('is_active', 1),
+                    'nullable', 'integer',
+                    Rule::exists('users', 'id')
+                        ->where('company_id', $companyId)
+                        ->where('is_active', 1),
                 ],
                 'transaction_type' => "{$req}|in:gold,cash,both",
                 'net_weight'       => 'nullable|numeric|min:0',

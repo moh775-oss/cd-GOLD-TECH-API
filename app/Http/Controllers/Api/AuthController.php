@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\Company;
+use App\Models\CompanySetting;
 use App\Models\FiscalYear;
+use App\Models\Karat; // ✅ أضفنا هذا الموديل
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -104,6 +106,7 @@ class AuthController extends Controller
             if (!$branch) {
                 return response()->json(['success' => false, 'message' => 'الفرع غير صالح', 'data' => null, 'code' => 403], 403);
             }
+
             $companyInfo = \App\Models\CompanyInfo::where('company_id', $user->company_id)
                 ->where('branch_id', $branch->id)
                 ->first();
@@ -123,6 +126,27 @@ class AuthController extends Controller
                 return response()->json(['success' => false, 'message' => 'السنة المالية مغلقة', 'data' => null, 'code' => 403], 403);
             }
 
+            // ✅ جلب الإعدادات الافتراضية واسم العيار من جدول karats
+            $settings = CompanySetting::where('company_id', $user->company_id)->first();
+
+            $defaultKaratName = null;
+            if ($settings && $settings->default_karat_id) {
+                $defaultKaratName = Karat::where('company_id', $user->company_id)
+                    ->where('id', $settings->default_karat_id)
+                    ->value('name');
+            }
+
+            $settingsData = $settings ? [
+                'default_karat_name'     => $defaultKaratName, // ✅ الاسم مجلوب من الجدول
+                'default_karat_id'       => $settings->default_karat_id,
+                'default_store_id'       => $settings->default_store_id,
+                'default_branch_id'      => $settings->default_branch_id,
+                'default_customer_id'    => $settings->default_customer_id,
+                'default_supplier_id'    => $settings->default_supplier_id,
+                'default_safe_id'        => $settings->default_safe_id,
+                'default_bank_id'        => $settings->default_bank_id,
+                'default_cost_center_id' => $settings->default_cost_center_id,
+            ] : null;
 
             $permissions = $this->getUserPermissions($user->id, $user->company_id);
 
@@ -157,21 +181,8 @@ class AuthController extends Controller
                         'fiscal_year_id' => $fiscalYear->id,
                         'fiscal_year'    => $fiscalYear->name,
                     ],
-                    'company_info' => $companyInfo ? [
-                    'id'                 => $companyInfo->id,
-                    'name'               => $companyInfo->name,
-                    'name_en'            => $companyInfo->name_en,
-                    'phone'              => $companyInfo->phone,
-                    'mobile'             => $companyInfo->mobile,
-                    'email'              => $companyInfo->email,
-                    'website'            => $companyInfo->website,
-                    'address'            => $companyInfo->address,
-                    'city'               => $companyInfo->city,
-                    'tax_number'         => $companyInfo->tax_number,
-                    'commercial_register'=> $companyInfo->commercial_register ?? null,
-                    'logo_path'          => $companyInfo->logo_path,
-                    'logo_url'           => $companyInfo->logo_path ? asset('storage/'.$companyInfo->logo_path) : null,
-                ] : null,
+                    'company_info' => $companyInfoData,
+                    'settings'     => $settingsData,
                 ],
                 'code' => 200,
             ], 200);
@@ -181,7 +192,7 @@ class AuthController extends Controller
         }
     }
 
-   public function me(Request $request)
+    public function me(Request $request)
     {
         $user = $request->user();
         $permissions = $this->getUserPermissions($user->id, $user->company_id);
@@ -196,12 +207,35 @@ class AuthController extends Controller
             'logo_url' => $info->logo_path ? asset('storage/'.$info->logo_path) : null,
         ]) : null;
 
+
+        $settings = CompanySetting::where('company_id', $user->company_id)->first();
+
+        $defaultKaratName = null;
+        if ($settings && $settings->default_karat_id) {
+            $defaultKaratName = Karat::where('company_id', $user->company_id)
+                ->where('id', $settings->default_karat_id)
+                ->value('name');
+        }
+
+        $settingsData = $settings ? [
+            'default_karat_name'     => $defaultKaratName, 
+            'default_karat_id'       => $settings->default_karat_id,
+            'default_store_id'       => $settings->default_store_id,
+            'default_branch_id'      => $settings->default_branch_id,
+            'default_customer_id'    => $settings->default_customer_id,
+            'default_supplier_id'    => $settings->default_supplier_id,
+            'default_safe_id'        => $settings->default_safe_id,
+            'default_bank_id'        => $settings->default_bank_id,
+            'default_cost_center_id' => $settings->default_cost_center_id,
+        ] : null;
+
         return response()->json([
             'success' => true,
             'data'    => [
                 'user'         => $user,
                 'permissions'  => $permissions,
                 'company_info' => $companyInfo,
+                'settings'     => $settingsData,
             ],
             'code' => 200,
         ], 200);
@@ -226,65 +260,64 @@ class AuthController extends Controller
             ->all();
     }
 
-
     public function checkMobile(Request $request)
-{
-    try {
-        $data = $request->validate([
-            'mobile' => 'required|string',
-        ]);
+    {
+        try {
+            $data = $request->validate([
+                'mobile' => 'required|string',
+            ]);
 
-        $user = User::where('mobile', $data['mobile'])->where('is_active', 1)->first();
-        if (!$user) {
+            $user = User::where('mobile', $data['mobile'])->where('is_active', 1)->first();
+            if (!$user) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'رقم الهاتف غير مسجل',
+                    'data'    => null,
+                    'code'    => 404,
+                ], 404);
+            }
+
+            $company = Company::where('id', $user->company_id)->where('is_active', 1)->first();
+            if (!$company) {
+                return response()->json(['success' => false, 'message' => 'الشركة غير مفعلة', 'data' => null, 'code' => 403], 403);
+            }
+            if ($company->subscription_end && $company->subscription_end < now()->toDateString()) {
+                return response()->json(['success' => false, 'message' => 'انتهى اشتراك الشركة', 'data' => null, 'code' => 403], 403);
+            }
+
+            $branches = Branch::where('company_id', $user->company_id)
+                ->where('is_active', 1)
+                ->orderBy('is_main', 'desc')
+                ->orderBy('name')
+                ->get(['id', 'name', 'code', 'is_main']);
+
+            $fiscalYears = FiscalYear::where('company_id', $user->company_id)
+                ->where('is_active', 1)
+                ->orderByDesc('start_date')
+                ->get(['id', 'name', 'start_date', 'end_date', 'is_closed']);
+
             return response()->json([
-                'success' => false,
-                'message' => 'رقم الهاتف غير مسجل',
-                'data'    => null,
-                'code'    => 404,
-            ], 404);
-        }
-
-        $company = Company::where('id', $user->company_id)->where('is_active', 1)->first();
-        if (!$company) {
-            return response()->json(['success' => false, 'message' => 'الشركة غير مفعلة', 'data' => null, 'code' => 403], 403);
-        }
-        if ($company->subscription_end && $company->subscription_end < now()->toDateString()) {
-            return response()->json(['success' => false, 'message' => 'انتهى اشتراك الشركة', 'data' => null, 'code' => 403], 403);
-        }
-
-        $branches = Branch::where('company_id', $user->company_id)
-            ->where('is_active', 1)
-            ->orderBy('is_main', 'desc')
-            ->orderBy('name')
-            ->get(['id', 'name', 'code', 'is_main']);
-
-        $fiscalYears = FiscalYear::where('company_id', $user->company_id)
-            ->where('is_active', 1)
-            ->orderByDesc('start_date')
-            ->get(['id', 'name', 'start_date', 'end_date', 'is_closed']);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'الرقم مسجل',
-            'data'    => [
-                'user' => [
-                    'id'           => $user->id,
-                    'name'         => $user->name,
-                    'mobile'       => $user->mobile,
-                    'email'        => $user->email,
-                    'role'         => $user->role,
-                    'company_id'   => $user->company_id,
-                    'company_name' => $company->name,
-                    'branch_id'    => $user->branch_id,
+                'success' => true,
+                'message' => 'الرقم مسجل',
+                'data'    => [
+                    'user' => [
+                        'id'           => $user->id,
+                        'name'         => $user->name,
+                        'mobile'       => $user->mobile,
+                        'email'        => $user->email,
+                        'role'         => $user->role,
+                        'company_id'   => $user->company_id,
+                        'company_name' => $company->name,
+                        'branch_id'    => $user->branch_id,
+                    ],
+                    'branches'     => $branches,
+                    'fiscal_years' => $fiscalYears,
                 ],
-                'branches'     => $branches,
-                'fiscal_years' => $fiscalYears,
-            ],
-            'code' => 200,
-        ], 200);
-    } catch (Throwable $e) {
-        Log::error('checkMobile: ' . $e->getMessage());
-        return response()->json(['success' => false, 'message' => 'خطأ: ' . $e->getMessage(), 'data' => null, 'code' => 500], 500);
+                'code' => 200,
+            ], 200);
+        } catch (Throwable $e) {
+            Log::error('checkMobile: ' . $e->getMessage());
+            return response()->json(['success' => false, 'message' => 'خطأ: ' . $e->getMessage(), 'data' => null, 'code' => 500], 500);
+        }
     }
-}
 }

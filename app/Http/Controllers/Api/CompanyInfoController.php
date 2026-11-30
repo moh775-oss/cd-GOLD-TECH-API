@@ -41,6 +41,7 @@ class CompanyInfoController extends Controller
             'email'               => 'nullable|email|max:150',
             'website'             => 'nullable|string|max:200',
             'address'             => 'nullable|string|max:500',
+            'address_en'          => 'nullable|string|max:500',  
             'city'                => 'nullable|string|max:100',
             'country'             => 'nullable|string|max:100',
             'district'            => 'nullable|string|max:100',

@@ -14,31 +14,23 @@ class ClosingService
     private const GOLD_CLEARING_ACC_NO = '1320001';
     private const CASH_CLEARING_ACC_NO = '1320002';
 
-    public function __construct(
-        private MasterService $master
-    ) {}
+    public function __construct(private MasterService $master) {}
 
     public function docTypeId(string $code, int $companyId): ?int
     {
-        $docType = DocumentType::where('type_code', $code)->first();
-
-        return $docType?->id;
+        return DocumentType::where('type_code', $code)->value('id');
     }
 
     public function resolveFallbackKaratId(int $companyId, $candidate = null): int
     {
-        if (!empty($candidate)) {
-            return (int)$candidate;
-        }
+        if (!empty($candidate)) return (int)$candidate;
 
         $karatId = Karat::where('company_id', $companyId)
             ->where('is_active', 1)
             ->orderBy('id', 'asc')
             ->value('id');
 
-        if ($karatId) {
-            return (int)$karatId;
-        }
+        if ($karatId) return (int)$karatId;
 
         return (int)(Karat::orderBy('id', 'asc')->value('id') ?? 1);
     }
@@ -69,10 +61,7 @@ class ClosingService
         $cashPart = $hasCash ? round((float)($data['total_amount'] ?? 0), 2) : 0;
         $goldPart = $hasGold ? round(($data['net_amount'] ?? 0) + ($data['jewelry_amount'] ?? 0), 2) : 0;
 
-        // المبلغ النقدي يبقى مستقلاً ولا يُخلط بقيمة الذهب
-        if ($type === 'both') {
-            $data['total_amount'] = $cashPart;
-        } elseif ($hasCash) {
+        if ($type === 'both' || $hasCash) {
             $data['total_amount'] = $cashPart;
         } else {
             $data['total_amount'] = $goldPart;
@@ -81,7 +70,11 @@ class ClosingService
         return $data;
     }
 
-public function buildLines(string $kind, array $data, int $companyId): array
+    /**
+     * ✅ بدون تحويل — نُمرّر العيار الأصلي والوزن الأصلي
+     *    التحويل يتم في MasterService::mapLinesToDetails
+     */
+    public function buildLines(string $kind, array $data, int $companyId): array
     {
         $contactAccNo = trim((string)($data['contact_acc_no'] ?? ''));
         if ($contactAccNo === '') {
@@ -92,7 +85,6 @@ public function buildLines(string $kind, array $data, int $companyId): array
             ->where('acc_no', $contactAccNo)
             ->where('is_active', 1)
             ->first();
-
         if (!$partyAccount) {
             throw new RuntimeException("حساب الطرف المقابل ({$contactAccNo}) غير موجود أو غير مفعل");
         }
@@ -128,6 +120,9 @@ public function buildLines(string $kind, array $data, int $companyId): array
                 throw new RuntimeException('الوزن المعاير يجب أن يكون أكبر من صفر');
             }
 
+            // ✅ لا تحويل — نُمرّر الوزن الأصلي والعيار الأصلي
+            //    MasterService::mapLinesToDetails يقوم بالتحويل
+
             $netAmount  = round((float)($data['net_amount'] ?? 0), 2);
             $jewelryAmt = round((float)($data['jewelry_amount'] ?? 0), 2);
             $gramPrice  = round((float)($data['gram_price'] ?? 0), 2);
@@ -151,7 +146,6 @@ public function buildLines(string $kind, array $data, int $companyId): array
         if ($weight <= 0 && $totalMoneyForCounter <= 0) {
             throw new RuntimeException('يجب إدخال وزن ذهب أو مبلغ لتنفيذ التسكير');
         }
-
         if ($totalMoneyForCounter > 0 && !$cashAccount) {
             throw new RuntimeException('حساب متداول بيع وشراء مبالغ (1320002) غير موجود أو غير مفعل');
         }
@@ -159,7 +153,6 @@ public function buildLines(string $kind, array $data, int $companyId): array
         $lines = [];
 
         if ($kind === 'sales') {
-            // 1. العميل: دائن بالذهب / مدين بقيمة الذهب (والمبلغ إن وجد)
             $lines[] = [
                 'account_id'     => $partyAccount->id,
                 'cost_center_id' => $costCenterId,
@@ -171,7 +164,6 @@ public function buildLines(string $kind, array $data, int $companyId): array
                 'description'    => $desc,
             ];
 
-            // 2. حساب تداول الذهب: مدين بالذهب
             if ($weight > 0) {
                 $lines[] = [
                     'account_id'     => $goldAccount->id,
@@ -185,7 +177,6 @@ public function buildLines(string $kind, array $data, int $companyId): array
                 ];
             }
 
-            // 3. حساب تداول المبالغ: دائن بقيمة الذهب (والمبلغ إن وجد)
             if ($totalMoneyForCounter > 0) {
                 $lines[] = [
                     'account_id'     => $cashAccount->id,
@@ -199,7 +190,6 @@ public function buildLines(string $kind, array $data, int $companyId): array
                 ];
             }
         } else {
-            // 1. المورد: مدين بالذهب / دائن بقيمة الذهب (والمبلغ إن وجد)
             $lines[] = [
                 'account_id'     => $partyAccount->id,
                 'cost_center_id' => $costCenterId,
@@ -211,7 +201,6 @@ public function buildLines(string $kind, array $data, int $companyId): array
                 'description'    => $desc,
             ];
 
-            // 2. حساب تداول الذهب: دائن بالذهب
             if ($weight > 0) {
                 $lines[] = [
                     'account_id'     => $goldAccount->id,
@@ -225,7 +214,6 @@ public function buildLines(string $kind, array $data, int $companyId): array
                 ];
             }
 
-            // 3. حساب تداول المبالغ: مدين بقيمة الذهب (والمبلغ إن وجد)
             if ($totalMoneyForCounter > 0) {
                 $lines[] = [
                     'account_id'     => $cashAccount->id,
