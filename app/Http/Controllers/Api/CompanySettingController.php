@@ -93,6 +93,7 @@ class CompanySettingController extends Controller
             'print_notes' => ['nullable', 'string', 'max:2000'],
 
             'notifications_enabled' => ['nullable', 'boolean'],
+            'notification_sound_enabled' => ['nullable', 'boolean'],
             'wage_notifications_enabled' => ['nullable', 'boolean'],
             'wage_notify_after_days' => ['nullable', 'integer', 'min:0'],
             'wage_notify_after_hours' => ['nullable', 'integer', 'min:0'],

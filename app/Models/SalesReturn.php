@@ -1,10 +1,26 @@
 <?php
+
 namespace App\Models;
+
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
 class SalesReturn extends Model
 {
     protected $table = 'sales_returns';
-    protected $guarded = [];
+
+    protected $fillable = [
+        'company_id', 'branch_id', 'store_id', 'doc_no', 'doc_date',
+        'contact_id', 'cost_center_id', 'invoice_id', 'safe_id', 'bank_id',
+        'payment_method', 'currency_id', 'exchange_rate', 'price_with_exchange',
+        'tax_id', 'tax_rate', 'price_before_tax', 'tax_amount',
+        'discount_amount', 'price_after_discount', 'price_with_tax',
+        'total_weight', 'total_quantity', 'total_original_weight', 'total_gross_weight',
+        'total_amount', 'transaction_type', 'gold_type', 'status',
+        'notes', 'reason', 'user_id',
+    ];
+
     protected $casts = [
         'doc_date' => 'date',
         'exchange_rate' => 'decimal:6',
@@ -16,16 +32,29 @@ class SalesReturn extends Model
         'price_after_discount' => 'decimal:2',
         'price_with_tax' => 'decimal:2',
         'total_weight' => 'decimal:3',
+        'total_quantity' => 'decimal:3',
+        'total_original_weight' => 'decimal:3',
+        'total_gross_weight' => 'decimal:3',
         'total_amount' => 'decimal:2',
     ];
-    public function company() { return $this->belongsTo(Company::class, 'company_id'); }
-    public function branch() { return $this->belongsTo(Branch::class, 'branch_id'); }
-    public function contact() { return $this->belongsTo(Contact::class, 'contact_id'); }
-    public function invoice() { return $this->belongsTo(SalesInvoice::class, 'invoice_id'); }
-    public function safe() { return $this->belongsTo(Safe::class, 'safe_id'); }
-    public function bank() { return $this->belongsTo(Bank::class, 'bank_id'); }
-    public function currency() { return $this->belongsTo(Currency::class, 'currency_id'); }
-    public function tax() { return $this->belongsTo(Tax::class, 'tax_id'); }
-    public function user() { return $this->belongsTo(User::class, 'user_id'); }
-    public function details() { return $this->hasMany(SalesReturnDetail::class, 'return_id'); }
+
+    public function details(): HasMany
+    {
+        return $this->hasMany(SalesReturnDetail::class, 'return_id');
+    }
+
+    public function invoice(): BelongsTo
+    {
+        return $this->belongsTo(SalesInvoice::class, 'invoice_id');
+    }
+
+    public function contact(): BelongsTo
+    {
+        return $this->belongsTo(Contact::class, 'contact_id');
+    }
+
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class, 'store_id');
+    }
 }

@@ -10,12 +10,18 @@ use App\Models\Karat;
 use App\Models\Store;
 use App\Models\Tax;
 use App\Services\IntegrityService;
+use App\Services\MasterService;
 use Illuminate\Http\Request;
 use Throwable;
 
 class ItemController extends Controller
 {
-    public function __construct(private IntegrityService $integrity) {}
+    public function __construct(
+        private IntegrityService $integrity,
+        private MasterService $masterService,
+    ) {}
+
+
 
     public function index(Request $request)
     {
@@ -381,5 +387,15 @@ class ItemController extends Controller
         } catch (Throwable $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage(), 'data' => null, 'code' => 500], 500);
         }
+    }
+
+
+    public function itemDetails(Request $request, int $id)
+    {
+        $companyId = (int) $request->user()->company_id;
+        $defaultKaratId = $request->integer('default_karat_id') ?: null;
+
+        $res = $this->masterService->getItemDetails($companyId, $id, $defaultKaratId);
+        return response()->json($res, $res['code'] ?? ($res['success'] ? 200 : 404));
     }
 }

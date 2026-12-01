@@ -1,30 +1,61 @@
 <?php
+
 namespace App\Models;
+
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
 class SalesWageDetail extends Model
 {
     protected $table = 'sales_wage_details';
-    protected $guarded = [];
+
+    protected $fillable = [
+        'company_id', 'branch_id', 'store_id', 'wage_id',
+        'item_id', 'karat_id', 'gold_type', 'description',
+        'weight', 'original_weight', 'stone_weight', 'net_weight', 'gross_weight',
+        'making_charge', 'quantity',
+        'tax_id', 'tax_rate', 'price_before_tax', 'tax_amount',
+        'discount_amount', 'discount_percent', 'price_after_discount', 'price_with_tax',
+        'currency_id', 'exchange_rate', 'price_with_exchange', 'net_amount', 'user_id',
+    ];
+
     protected $casts = [
         'weight' => 'decimal:3',
+        'original_weight' => 'decimal:3',
+        'stone_weight' => 'decimal:3',
+        'net_weight' => 'decimal:3',
+        'gross_weight' => 'decimal:3',
         'making_charge' => 'decimal:4',
         'quantity' => 'decimal:3',
         'tax_rate' => 'decimal:4',
         'price_before_tax' => 'decimal:2',
         'tax_amount' => 'decimal:2',
         'discount_amount' => 'decimal:2',
+        'discount_percent' => 'decimal:4',
         'price_after_discount' => 'decimal:2',
         'price_with_tax' => 'decimal:2',
         'exchange_rate' => 'decimal:6',
         'price_with_exchange' => 'decimal:2',
         'net_amount' => 'decimal:2',
     ];
-    public function company() { return $this->belongsTo(Company::class, 'company_id'); }
-    public function branch() { return $this->belongsTo(Branch::class, 'branch_id'); }
-    public function wage() { return $this->belongsTo(SalesWage::class, 'wage_id'); }
-    public function item() { return $this->belongsTo(Item::class, 'item_id'); }
-    public function karat() { return $this->belongsTo(Karat::class, 'karat_id'); }
-    public function tax() { return $this->belongsTo(Tax::class, 'tax_id'); }
-    public function currency() { return $this->belongsTo(Currency::class, 'currency_id'); }
-    public function user() { return $this->belongsTo(User::class, 'user_id'); }
+
+    public function wage(): BelongsTo
+    {
+        return $this->belongsTo(SalesWage::class, 'wage_id');
+    }
+
+    public function item(): BelongsTo
+    {
+        return $this->belongsTo(Item::class, 'item_id');
+    }
+
+    public function karat(): BelongsTo
+    {
+        return $this->belongsTo(Karat::class, 'karat_id');
+    }
+
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class, 'store_id');
+    }
 }

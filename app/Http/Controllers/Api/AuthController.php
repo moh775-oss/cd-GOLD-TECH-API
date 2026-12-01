@@ -7,7 +7,7 @@ use App\Models\Branch;
 use App\Models\Company;
 use App\Models\CompanySetting;
 use App\Models\FiscalYear;
-use App\Models\Karat; // ✅ أضفنا هذا الموديل
+use App\Models\Karat;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,6 +17,54 @@ use Throwable;
 
 class AuthController extends Controller
 {
+    private function buildSettingsData(?CompanySetting $settings, int $companyId): ?array
+{
+    if (!$settings) {
+        return null;
+    }
+
+    $defaultKaratName = null;
+    if ($settings->default_karat_id) {
+        $defaultKaratName = Karat::where('company_id', $companyId)
+            ->where('id', $settings->default_karat_id)
+            ->value('name');
+    }
+
+    return [
+        // الذهب / العيار
+        'default_karat_name'         => $defaultKaratName ?? $settings->default_karat_name,
+        'default_karat_id'           => $settings->default_karat_id,
+
+        // المخازن
+        'default_store_id'           => $settings->default_store_id,
+        'default_pure_store_id'      => $settings->default_pure_store_id,
+        'default_scrap_store_id'     => $settings->default_scrap_store_id,
+        'default_worked_store_id'    => $settings->default_worked_store_id,
+
+        // الصنف والتصنيف الافتراضي
+        'default_item_id'            => $settings->default_item_id,
+        'default_item_name'          => $settings->default_item_name,
+        'default_item_type'          => $settings->default_item_type,
+        'default_gold_type'          => $settings->default_gold_type,
+        'default_category_id'        => $settings->default_category_id,
+        'default_category_name'      => $settings->default_category_name,
+
+        // الفروع والعملاء والموردين
+        'default_branch_id'          => $settings->default_branch_id,
+        'default_customer_id'        => $settings->default_customer_id,
+        'default_supplier_id'        => $settings->default_supplier_id,
+
+        // الخزائن والبنوك ومراكز التكلفة
+        'default_safe_id'            => $settings->default_safe_id,
+        'default_bank_id'            => $settings->default_bank_id,
+        'default_cost_center_id'     => $settings->default_cost_center_id,
+
+        // الإشعارات
+        'notifications_enabled'      => (bool) ($settings->notifications_enabled ?? true),
+        'notification_sound_enabled' => (bool) ($settings->notification_sound_enabled ?? true),
+    ];
+}
+
     public function checkCredentials(Request $request)
     {
         try {
@@ -112,7 +160,7 @@ class AuthController extends Controller
                 ->first();
 
             $companyInfoData = $companyInfo ? array_merge($companyInfo->toArray(), [
-                'logo_url' => $companyInfo->logo_path ? asset('storage/'.$companyInfo->logo_path) : null,
+                'logo_url' => $companyInfo->logo_path ? asset('storage/' . $companyInfo->logo_path) : null,
             ]) : null;
 
             $fiscalYear = FiscalYear::where('id', $data['fiscal_year_id'])
@@ -126,27 +174,8 @@ class AuthController extends Controller
                 return response()->json(['success' => false, 'message' => 'السنة المالية مغلقة', 'data' => null, 'code' => 403], 403);
             }
 
-            // ✅ جلب الإعدادات الافتراضية واسم العيار من جدول karats
             $settings = CompanySetting::where('company_id', $user->company_id)->first();
-
-            $defaultKaratName = null;
-            if ($settings && $settings->default_karat_id) {
-                $defaultKaratName = Karat::where('company_id', $user->company_id)
-                    ->where('id', $settings->default_karat_id)
-                    ->value('name');
-            }
-
-            $settingsData = $settings ? [
-                'default_karat_name'     => $defaultKaratName, // ✅ الاسم مجلوب من الجدول
-                'default_karat_id'       => $settings->default_karat_id,
-                'default_store_id'       => $settings->default_store_id,
-                'default_branch_id'      => $settings->default_branch_id,
-                'default_customer_id'    => $settings->default_customer_id,
-                'default_supplier_id'    => $settings->default_supplier_id,
-                'default_safe_id'        => $settings->default_safe_id,
-                'default_bank_id'        => $settings->default_bank_id,
-                'default_cost_center_id' => $settings->default_cost_center_id,
-            ] : null;
+            $settingsData = $this->buildSettingsData($settings, (int) $user->company_id);
 
             $permissions = $this->getUserPermissions($user->id, $user->company_id);
 
@@ -204,30 +233,11 @@ class AuthController extends Controller
             ->first();
 
         $companyInfo = $info ? array_merge($info->toArray(), [
-            'logo_url' => $info->logo_path ? asset('storage/'.$info->logo_path) : null,
+            'logo_url' => $info->logo_path ? asset('storage/' . $info->logo_path) : null,
         ]) : null;
 
-
         $settings = CompanySetting::where('company_id', $user->company_id)->first();
-
-        $defaultKaratName = null;
-        if ($settings && $settings->default_karat_id) {
-            $defaultKaratName = Karat::where('company_id', $user->company_id)
-                ->where('id', $settings->default_karat_id)
-                ->value('name');
-        }
-
-        $settingsData = $settings ? [
-            'default_karat_name'     => $defaultKaratName, 
-            'default_karat_id'       => $settings->default_karat_id,
-            'default_store_id'       => $settings->default_store_id,
-            'default_branch_id'      => $settings->default_branch_id,
-            'default_customer_id'    => $settings->default_customer_id,
-            'default_supplier_id'    => $settings->default_supplier_id,
-            'default_safe_id'        => $settings->default_safe_id,
-            'default_bank_id'        => $settings->default_bank_id,
-            'default_cost_center_id' => $settings->default_cost_center_id,
-        ] : null;
+        $settingsData = $this->buildSettingsData($settings, (int) $user->company_id);
 
         return response()->json([
             'success' => true,

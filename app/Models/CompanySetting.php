@@ -58,6 +58,7 @@ class CompanySetting extends Model
         'invoice_notifications_enabled',
         'voucher_notifications_enabled',
         'custom_note',
+        'notification_sound_enabled' ,
     ];
 
     protected $casts = [
@@ -91,6 +92,7 @@ class CompanySetting extends Model
         'wage_notify_after_hours' => 'integer',
         'invoice_notifications_enabled' => 'boolean',
         'voucher_notifications_enabled' => 'boolean',
+        'notification_sound_enabled' => 'boolean',
     ];
 
     public static function cacheKey(int $companyId): string

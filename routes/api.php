@@ -26,6 +26,7 @@ use App\Http\Controllers\Api\PurchaseClosingController;
 use App\Http\Controllers\Api\ReceiptVoucherController;
 use App\Http\Controllers\Api\RoleController;
 use App\Http\Controllers\Api\SalesClosingController;
+use App\Http\Controllers\Api\SalesInvoiceController;
 use App\Http\Controllers\Api\StoreController;
 use App\Http\Controllers\Api\TaxController;
 use App\Http\Controllers\Api\UploadController;
@@ -340,32 +341,78 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('permission:payment_vouchers.delete')->delete('/payment-vouchers/{id}',      [PaymentVoucherController::class, 'destroy'])->whereNumber('id');
 
 
-// مبيعات التسكير
-Route::middleware('permission:sales_closing.view')->group(function () {
-    Route::get('/sales-closings/options',    [SalesClosingController::class, 'options']);
-    Route::get('/sales-closings/create',     [SalesClosingController::class, 'create']);
-    Route::get('/sales-closings',            [SalesClosingController::class, 'index']);
-    Route::get('/sales-closings/{id}',       [SalesClosingController::class, 'show'])->whereNumber('id');
-    Route::get('/sales-closings/{id}/edit',  [SalesClosingController::class, 'edit'])->whereNumber('id');
-    Route::get('/sales-closings/{id}/print', [SalesClosingController::class, 'print'])->whereNumber('id');
-});
-Route::middleware('permission:sales_closing.create')->post  ('/sales-closings',      [SalesClosingController::class, 'store']);
-Route::middleware('permission:sales_closing.edit')->put     ('/sales-closings/{id}', [SalesClosingController::class, 'update'])->whereNumber('id');
-Route::middleware('permission:sales_closing.delete')->delete('/sales-closings/{id}', [SalesClosingController::class, 'destroy'])->whereNumber('id');
+    // مبيعات التسكير
+    Route::middleware('permission:sales_closing.view')->group(function () {
+        Route::get('/sales-closings/options',    [SalesClosingController::class, 'options']);
+        Route::get('/sales-closings/create',     [SalesClosingController::class, 'create']);
+        Route::get('/sales-closings',            [SalesClosingController::class, 'index']);
+        Route::get('/sales-closings/{id}',       [SalesClosingController::class, 'show'])->whereNumber('id');
+        Route::get('/sales-closings/{id}/edit',  [SalesClosingController::class, 'edit'])->whereNumber('id');
+        Route::get('/sales-closings/{id}/print', [SalesClosingController::class, 'print'])->whereNumber('id');
+    });
+    Route::middleware('permission:sales_closing.create')->post  ('/sales-closings',      [SalesClosingController::class, 'store']);
+    Route::middleware('permission:sales_closing.edit')->put     ('/sales-closings/{id}', [SalesClosingController::class, 'update'])->whereNumber('id');
+    Route::middleware('permission:sales_closing.delete')->delete('/sales-closings/{id}', [SalesClosingController::class, 'destroy'])->whereNumber('id');
 
-// مشتريات التسكير
-Route::middleware('permission:purchase_closing.view')->group(function () {
-    Route::get('/purchase-closings/options',    [PurchaseClosingController::class, 'options']);
-    Route::get('/purchase-closings/create',     [PurchaseClosingController::class, 'create']);
-    Route::get('/purchase-closings',            [PurchaseClosingController::class, 'index']);
-    Route::get('/purchase-closings/{id}',       [PurchaseClosingController::class, 'show'])->whereNumber('id');
-    Route::get('/purchase-closings/{id}/edit',  [PurchaseClosingController::class, 'edit'])->whereNumber('id');
-    Route::get('/purchase-closings/{id}/print', [PurchaseClosingController::class, 'print'])->whereNumber('id');
-});
-Route::middleware('permission:purchase_closing.create')->post  ('/purchase-closings',      [PurchaseClosingController::class, 'store']);
-Route::middleware('permission:purchase_closing.edit')->put     ('/purchase-closings/{id}', [PurchaseClosingController::class, 'update'])->whereNumber('id');
-Route::middleware('permission:purchase_closing.delete')->delete('/purchase-closings/{id}', [PurchaseClosingController::class, 'destroy'])->whereNumber('id');
+    // مشتريات التسكير
+    Route::middleware('permission:purchase_closing.view')->group(function () {
+        Route::get('/purchase-closings/options',    [PurchaseClosingController::class, 'options']);
+        Route::get('/purchase-closings/create',     [PurchaseClosingController::class, 'create']);
+        Route::get('/purchase-closings',            [PurchaseClosingController::class, 'index']);
+        Route::get('/purchase-closings/{id}',       [PurchaseClosingController::class, 'show'])->whereNumber('id');
+        Route::get('/purchase-closings/{id}/edit',  [PurchaseClosingController::class, 'edit'])->whereNumber('id');
+        Route::get('/purchase-closings/{id}/print', [PurchaseClosingController::class, 'print'])->whereNumber('id');
+    });
+    Route::middleware('permission:purchase_closing.create')->post  ('/purchase-closings',      [PurchaseClosingController::class, 'store']);
+    Route::middleware('permission:purchase_closing.edit')->put     ('/purchase-closings/{id}', [PurchaseClosingController::class, 'update'])->whereNumber('id');
+    Route::middleware('permission:purchase_closing.delete')->delete('/purchase-closings/{id}', [PurchaseClosingController::class, 'destroy'])->whereNumber('id');
 
+
+
+   // ==================== مبيعات الصافي (عيار 24) ====================
+    Route::middleware('permission:sales_net.view')->group(function () {
+        Route::get('/sales-net',            [SalesInvoiceController::class, 'indexNet']);
+        Route::get('/sales-net/create',     [SalesInvoiceController::class, 'createNet']);
+        Route::get('/sales-net/{id}',       [SalesInvoiceController::class, 'show'])->whereNumber('id');
+        Route::get('/sales-net/{id}/edit',  [SalesInvoiceController::class, 'editNet'])->whereNumber('id');
+        Route::get('/sales-net/{id}/print', [SalesInvoiceController::class, 'print'])->whereNumber('id');
+    });
+    Route::middleware('permission:sales_net.create')->post  ('/sales-net',      [SalesInvoiceController::class, 'store']);
+    Route::middleware('permission:sales_net.edit')  ->put   ('/sales-net/{id}', [SalesInvoiceController::class, 'update'])->whereNumber('id');
+    Route::middleware('permission:sales_net.delete')->delete('/sales-net/{id}', [SalesInvoiceController::class, 'destroy'])->whereNumber('id');
+
+    // ==================== مبيعات المصاغ (كل الأصناف) ====================
+    Route::middleware('permission:sales_jewelry.view')->group(function () {
+        Route::get('/sales-jewelry',            [SalesInvoiceController::class, 'indexJewelry']);
+        Route::get('/sales-jewelry/create',     [SalesInvoiceController::class, 'createJewelry']);
+        Route::get('/sales-jewelry/{id}',       [SalesInvoiceController::class, 'show'])->whereNumber('id');
+        Route::get('/sales-jewelry/{id}/edit',  [SalesInvoiceController::class, 'editJewelry'])->whereNumber('id');
+        Route::get('/sales-jewelry/{id}/print', [SalesInvoiceController::class, 'print'])->whereNumber('id');
+    });
+    Route::middleware('permission:sales_jewelry.create')->post  ('/sales-jewelry',      [SalesInvoiceController::class, 'store']);
+    Route::middleware('permission:sales_jewelry.edit')  ->put   ('/sales-jewelry/{id}', [SalesInvoiceController::class, 'update'])->whereNumber('id');
+    Route::middleware('permission:sales_jewelry.delete')->delete('/sales-jewelry/{id}', [SalesInvoiceController::class, 'destroy'])->whereNumber('id');
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    Route::get('/items/{id}/details', [ItemController::class, 'itemDetails']);
 
     });
 
