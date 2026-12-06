@@ -191,22 +191,48 @@ class MasterService
             if (!$account) {
                 return $this->fail('الحساب غير موجود', null, 404);
             }
-            if ($account->is_system == 1) {
-                return $this->fail('لا يمكن تعديل حساب نظامي', null, 409);
+
+            // ✅ مقفول لو نظامي أو مستواه 4+
+            $isSystem = ((int) $account->is_system === 1);
+            $isLocked = $isSystem || ((int) $account->account_level >= 4);
+
+            if ($isLocked) {
+                if (isset($data['acc_no']) && trim((string) $data['acc_no']) !== (string) $account->acc_no) {
+                    return $this->fail('لا يمكن تغيير رقم هذا الحساب', null, 409);
+                }
+                if (isset($data['father_acc_no'])) {
+                    $newF = trim((string) $data['father_acc_no']);
+                    if ($newF === '') $newF = '0';
+                    if ($newF !== (string) ($account->father_acc_no ?: '0')) {
+                        return $this->fail('لا يمكن تغيير الحساب الأب لهذا الحساب', null, 409);
+                    }
+                }
+                if (isset($data['final_account']) && $data['final_account'] !== $account->final_account) {
+                    return $this->fail('لا يمكن تغيير الحساب الختامي لهذا الحساب', null, 409);
+                }
+                if (isset($data['account_nature']) && $data['account_nature'] !== $account->account_nature) {
+                    return $this->fail('لا يمكن تغيير طبيعة هذا الحساب', null, 409);
+                }
             }
 
-            $ctx = $this->validateContext(
-                $companyId,
-                (int) ($data['branch_id'] ?? $account->branch_id),
-                $data['user_id'] ?? Auth::id()
-            );
-            if (!$ctx['success'])
-                return $ctx;
-
             $branchId = $account->branch_id;
+            if ($branchId !== null) {
+                $ctx = $this->validateContext($companyId, (int) $branchId, $data['user_id'] ?? Auth::id());
+                if (!$ctx['success']) return $ctx;
+            } else {
+                $userId = $data['user_id'] ?? Auth::id();
+                if ($userId && !User::where('id', $userId)
+                        ->where('company_id', $companyId)
+                        ->where('is_active', 1)->exists()) {
+                    return $this->fail('المستخدم غير موجود أو لا يتبع الشركة', null, 403);
+                }
+            }
 
-            if (!empty($data['acc_no']) && $data['acc_no'] !== $account->acc_no) {
-                $dupQuery = Account::where('company_id', $companyId)->where('acc_no', $data['acc_no'])->where('id', '!=', $id);
+            // ✅ تحقق من التكرار (فقط لو مش مقفول)
+            if (!$isLocked && !empty($data['acc_no']) && $data['acc_no'] !== $account->acc_no) {
+                $dupQuery = Account::where('company_id', $companyId)
+                    ->where('acc_no', $data['acc_no'])
+                    ->where('id', '!=', $id);
                 if ($branchId === null) {
                     $dupQuery->whereNull('branch_id');
                 } else {
@@ -215,41 +241,45 @@ class MasterService
                 if ($dupQuery->exists()) {
                     return $this->fail('رقم الحساب مستخدم مسبقاً', null, 409);
                 }
-
-                if (Account::where('company_id', $companyId)->where('father_acc_no', $account->acc_no)->exists()) {
+                if (Account::where('company_id', $companyId)
+                        ->where('father_acc_no', $account->acc_no)->exists()) {
                     return $this->fail('لا يمكن تغيير رقم الحساب لوجود حسابات فرعية تعتمد عليه', null, 409);
                 }
             }
 
-            $newFather = trim((string) ($data['father_acc_no'] ?? $account->father_acc_no));
-            if ($newFather === '')
-                $newFather = '0';
+            $newFather = $account->father_acc_no;
+            $newLevel  = $account->account_level;
+            $newType   = $account->account_type;
 
-            $parent = null;
-            if ($newFather !== '0') {
-                if ($newFather === $account->acc_no) {
-                    return $this->fail('لا يمكن أن يكون الحساب أباً لنفسه', null, 422);
-                }
-                $parentQuery = Account::where('company_id', $companyId)->where('acc_no', $newFather);
-                if ($branchId === null) {
-                    $parentQuery->whereNull('branch_id');
-                } else {
-                    $parentQuery->where(function ($q) use ($branchId) {
-                        $q->where('branch_id', $branchId)->orWhereNull('branch_id');
-                    });
-                }
-                $parent = $parentQuery->first();
-                if (!$parent) {
-                    return $this->fail('الحساب الأب غير موجود', null, 422);
+            if (!$isLocked) {
+                $newFather = trim((string) ($data['father_acc_no'] ?? $account->father_acc_no));
+                if ($newFather === '') $newFather = '0';
+
+                $parent = null;
+                if ($newFather !== '0') {
+                    if ($newFather === $account->acc_no) {
+                        return $this->fail('لا يمكن أن يكون الحساب أباً لنفسه', null, 422);
+                    }
+                    $parentQuery = Account::where('company_id', $companyId)->where('acc_no', $newFather);
+                    if ($branchId === null) {
+                        $parentQuery->whereNull('branch_id');
+                    } else {
+                        $parentQuery->where(function ($q) use ($branchId) {
+                            $q->where('branch_id', $branchId)->orWhereNull('branch_id');
+                        });
+                    }
+                    $parent = $parentQuery->first();
+                    if (!$parent) {
+                        return $this->fail('الحساب الأب غير موجود', null, 422);
+                    }
+                    if ($this->isDescendant($parent->acc_no, $account->acc_no, $companyId)) {
+                        return $this->fail('لا يمكن جعل الحساب أباً لأحد أبنائه (دوران)', null, 422);
+                    }
                 }
 
-                if ($this->isDescendant($parent->acc_no, $account->acc_no, $companyId)) {
-                    return $this->fail('لا يمكن جعل الحساب أباً لأحد أبنائه (دوران)', null, 422);
-                }
+                $newLevel = $parent ? ((int) $parent->account_level + 1) : 1;
+                $newType  = $parent ? 'فرعي' : 'رئيسي';
             }
-
-            $newLevel = $parent ? ((int) $parent->account_level + 1) : 1;
-            $newType = $parent ? 'فرعي' : 'رئيسي';
 
             if (isset($data['account_nature']) && !in_array($data['account_nature'], ['debit', 'credit'])) {
                 return $this->fail('account_nature غير صحيح', null, 422);
@@ -258,18 +288,23 @@ class MasterService
                 return $this->fail('final_account غير صحيح', null, 422);
             }
 
-            $account->update([
-                'acc_no' => $data['acc_no'] ?? $account->acc_no,
-                'name' => $data['name'] ?? $account->name,
-                'father_acc_no' => $newFather,
-                'account_type' => $newType,
-                'account_level' => $newLevel,
-                'final_account' => $data['final_account'] ?? $account->final_account,
-                'account_nature' => $data['account_nature'] ?? $account->account_nature,
+            $updateData = [
+                'name'      => $data['name']      ?? $account->name,
                 'is_active' => $data['is_active'] ?? $account->is_active,
-                'notes' => $data['notes'] ?? $account->notes,
-                'user_id' => $data['user_id'] ?? Auth::id(),
-            ]);
+                'notes'     => $data['notes']     ?? $account->notes,
+                'user_id'   => $data['user_id']   ?? Auth::id(),
+            ];
+
+            if (!$isLocked) {
+                $updateData['acc_no']         = $data['acc_no']         ?? $account->acc_no;
+                $updateData['father_acc_no']  = $newFather;
+                $updateData['account_type']   = $newType;
+                $updateData['account_level']  = $newLevel;
+                $updateData['final_account']  = $data['final_account']  ?? $account->final_account;
+                $updateData['account_nature'] = $data['account_nature'] ?? $account->account_nature;
+            }
+
+            $account->update($updateData);
 
             return $this->ok('تم تعديل الحساب بنجاح');
         } catch (Throwable $e) {
@@ -289,9 +324,28 @@ class MasterService
                 return $this->fail('الحساب غير موجود', null, 404);
             }
 
-            $protectedAccNos = ['1320001', '1320002'];
+            // ✅ منع حذف الحسابات النظامية
+            if ((int) $account->is_system === 1) {
+                return $this->fail('لا يمكن حذف حساب نظامي', null, 403);
+            }
+
+            // ✅ الحسابات المحمية (نظام الذهب + الضرائب + القيود)
+            $protectedAccNos = [
+                // تسكيرات الذهب
+                '1320001', '1320002',
+                // تسكير مبالغ
+                '1300001',
+                // المتداول والمشتريات (ذهب)
+                '3410001', '3410002', '3410003', '3410004',
+                '3410005', '3410006', '3410007',
+                // المبيعات (ذهب)
+                '4110001', '4110002', '4110003',
+                '4110004', '4110005', '4110006',
+                // الضرائب
+                '2620001', '1260001', '1260002',
+            ];
             if (in_array((string) $account->acc_no, $protectedAccNos, true)) {
-                return $this->fail('لا يمكن حذف هذا الحساب لأنه حساب نظامي مخصص لتسكيرات الذهب', null, 403);
+                return $this->fail('لا يمكن حذف هذا الحساب لأنه حساب نظامي محمي', null, 403);
             }
 
             $error = $this->integrity->checkAccount($account);
@@ -456,6 +510,7 @@ class MasterService
             'final_account' => $node->final_account,
             'account_nature' => $node->account_nature,
             'is_active' => $node->is_active,
+            'is_system' => $node->is_system,
             'children' => $children,
         ];
     }

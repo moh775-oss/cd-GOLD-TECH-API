@@ -18,16 +18,123 @@ use App\Models\Store;
 use App\Models\Tax;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use RuntimeException;
 use Throwable;
 
 class CompanySettingController extends Controller
 {
+    /**
+     * ✅ الحقول المحمية: لا يمكن تغييرها إذا كانت القيمة القديمة مستخدمة في عمليات سابقة
+     *    كل حقل: label للعرض + جدول/عمود للتحقق
+     */
+    private const PROTECTED_FIELDS = [
+        'default_karat_id' => [
+            'label'  => 'العيار الافتراضي',
+            'checks' => [
+                ['table' => 'journal_entry_details',    'column' => 'karat_id'],
+                ['table' => 'sales_invoice_details',    'column' => 'karat_id'],
+                ['table' => 'purchase_invoice_details', 'column' => 'karat_id'],
+            ],
+        ],
+        'default_item_id' => [
+            'label'  => 'الصنف الافتراضي',
+            'checks' => [
+                ['table' => 'sales_invoice_details',    'column' => 'item_id'],
+                ['table' => 'purchase_invoice_details', 'column' => 'item_id'],
+            ],
+        ],
+        'default_store_id' => [
+            'label'  => 'الخزينة الافتراضية',
+            'checks' => [
+                ['table' => 'sales_invoices',    'column' => 'store_id'],
+                ['table' => 'purchase_invoices', 'column' => 'store_id'],
+            ],
+        ],
+        'default_pure_store_id' => [
+            'label'  => 'خزينة الذهب الصافي',
+            'checks' => [
+                ['table' => 'sales_invoices',    'column' => 'store_id'],
+                ['table' => 'purchase_invoices', 'column' => 'store_id'],
+            ],
+        ],
+        'default_scrap_store_id' => [
+            'label'  => 'خزينة الكسر',
+            'checks' => [
+                ['table' => 'sales_invoices',    'column' => 'store_id'],
+                ['table' => 'purchase_invoices', 'column' => 'store_id'],
+            ],
+        ],
+        'default_worked_store_id' => [
+            'label'  => 'خزينة المشغول',
+            'checks' => [
+                ['table' => 'sales_invoices',    'column' => 'store_id'],
+                ['table' => 'purchase_invoices', 'column' => 'store_id'],
+            ],
+        ],
+        'default_safe_id' => [
+            'label'  => 'الصندوق الافتراضي',
+            'checks' => [
+                ['table' => 'sales_invoices',    'column' => 'safe_id'],
+                ['table' => 'purchase_invoices', 'column' => 'safe_id'],
+                ['table' => 'receipt_vouchers',  'column' => 'safe_id'],
+                ['table' => 'payment_vouchers',  'column' => 'safe_id'],
+            ],
+        ],
+        'default_bank_id' => [
+            'label'  => 'البنك الافتراضي',
+            'checks' => [
+                ['table' => 'sales_invoices',    'column' => 'bank_id'],
+                ['table' => 'purchase_invoices', 'column' => 'bank_id'],
+                ['table' => 'receipt_vouchers',  'column' => 'bank_id'],
+                ['table' => 'payment_vouchers',  'column' => 'bank_id'],
+            ],
+        ],
+        'default_customer_id' => [
+            'label'  => 'العميل الافتراضي',
+            'checks' => [
+                ['table' => 'sales_invoices', 'column' => 'contact_id'],
+            ],
+        ],
+        'default_supplier_id' => [
+            'label'  => 'المورد الافتراضي',
+            'checks' => [
+                ['table' => 'purchase_invoices', 'column' => 'contact_id'],
+            ],
+        ],
+        'base_currency_id' => [
+            'label'  => 'العملة الأساسية',
+            'checks' => [
+                ['table' => 'sales_invoices',    'column' => 'currency_id'],
+                ['table' => 'purchase_invoices', 'column' => 'currency_id'],
+                ['table' => 'journal_entries',   'column' => 'currency_id'],
+            ],
+        ],
+        'default_tax_id' => [
+            'label'  => 'الضريبة الافتراضية',
+            'checks' => [
+                ['table' => 'sales_invoices',    'column' => 'tax_id'],
+                ['table' => 'purchase_invoices', 'column' => 'tax_id'],
+            ],
+        ],
+        'default_cost_center_id' => [
+            'label'  => 'مركز التكلفة الافتراضي',
+            'checks' => [
+                ['table' => 'journal_entry_details', 'column' => 'cost_center_id'],
+                ['table' => 'sales_invoices',        'column' => 'cost_center_id'],
+                ['table' => 'purchase_invoices',     'column' => 'cost_center_id'],
+            ],
+        ],
+    ];
+
     public function show(Request $request)
     {
         $companyId = (int) $request->user()->company_id;
 
         try {
             $settings = CompanySetting::getCachedForCompany($companyId);
+            $settings = $this->appendKaratName($settings, $companyId);
 
             return response()->json([
                 'success' => true,
@@ -68,7 +175,6 @@ class CompanySettingController extends Controller
             'default_tax_id' => ['nullable', 'integer'],
             'default_fiscal_year_id' => ['nullable', 'integer'],
             'default_cost_center_id' => ['nullable', 'integer'],
-
             'company_currency' => ['nullable', 'string', 'max:50'],
             'default_gold_type' => ['nullable', 'string', 'max:50'],
             'default_item_type' => ['nullable', 'string', 'max:50'],
@@ -77,21 +183,21 @@ class CompanySettingController extends Controller
             'default_store_name' => ['nullable', 'string', 'max:150'],
             'default_item_name' => ['nullable', 'string', 'max:150'],
             'gold_price_source' => ['nullable', 'string', 'max:100'],
-
             'invoice_prefix_sale' => ['nullable', 'string', 'max:30'],
             'invoice_prefix_purchase' => ['nullable', 'string', 'max:30'],
             'voucher_prefix_receipt' => ['nullable', 'string', 'max:30'],
             'voucher_prefix_payment' => ['nullable', 'string', 'max:30'],
             'journal_prefix' => ['nullable', 'string', 'max:30'],
-
             'tax_enabled' => ['nullable', 'boolean'],
             'default_tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'auto_assign_store_by_karat' => ['nullable', 'boolean'],
             'allow_negative_stock' => ['nullable', 'boolean'],
             'allow_negative_gold' => ['nullable', 'boolean'],
             'print_show_tax' => ['nullable', 'boolean'],
+            'show_tax_pure_gold' => ['nullable', 'boolean'],
+            'show_tax_worked_gold' => ['nullable', 'boolean'],
+            'show_tax_making_wage' => ['nullable', 'boolean'],
             'print_notes' => ['nullable', 'string', 'max:2000'],
-
             'notifications_enabled' => ['nullable', 'boolean'],
             'notification_sound_enabled' => ['nullable', 'boolean'],
             'wage_notifications_enabled' => ['nullable', 'boolean'],
@@ -111,9 +217,15 @@ class CompanySettingController extends Controller
                 ['company_id' => $companyId]
             );
 
+            // ✅ التحقق من الحقول المحمية قبل التحديث
+            $this->validateProtectedFields($validated, $settings, $companyId);
+
             $settings->update($validated);
+
             CompanySetting::forgetCache($companyId);
+
             $fresh = CompanySetting::getCachedForCompany($companyId);
+            $fresh = $this->appendKaratName($fresh, $companyId);
 
             return response()->json([
                 'success' => true,
@@ -121,6 +233,14 @@ class CompanySettingController extends Controller
                 'message' => 'تم حفظ إعدادات الشركة بنجاح',
                 'data' => $fresh,
             ]);
+        } catch (RuntimeException $e) {
+            // ✅ خطأ التحقق من الحقول المحمية — رسالة واضحة
+            return response()->json([
+                'success' => false,
+                'code' => 422,
+                'message' => $e->getMessage(),
+                'data' => null,
+            ], 422);
         } catch (Throwable $e) {
             return response()->json([
                 'success' => false,
@@ -129,6 +249,73 @@ class CompanySettingController extends Controller
                 'data' => null,
             ], 500);
         }
+    }
+
+    /**
+     * ✅ التحقق من الحقول المحمية:
+     *    لا يمكن تغيير قيمة حقل (مثل default_karat_id من 24 إلى 21)
+     *    إذا كانت القيمة القديمة (24) مستخدمة في أي عمليات سابقة
+     */
+    private function validateProtectedFields(array $newValues, $current, int $companyId): void
+    {
+        foreach (self::PROTECTED_FIELDS as $field => $config) {
+            // الحقل غير موجود في الطلب — تجاهل
+            if (!array_key_exists($field, $newValues)) continue;
+
+            $oldValue = $current->{$field} ?? null;
+            $newValue = $newValues[$field];
+
+            // لا تغيير في القيمة — اسمح
+            if ($oldValue == $newValue) continue;
+
+            // لا قيمة قديمة للتحقق منها — اسمح (الضبط لأول مرة أو القيمة القديمة null)
+            if (empty($oldValue)) continue;
+
+            $label = $config['label'];
+            $usages = [];
+
+            foreach ($config['checks'] as $check) {
+                // تأكد أن الجدول موجود في قاعدة البيانات
+                if (!Schema::hasTable($check['table'])) continue;
+
+                // تحقق من وجود سجلات تستخدم القيمة القديمة لنفس الشركة
+                $count = DB::table($check['table'])
+                    ->where('company_id', $companyId)
+                    ->where($check['column'], $oldValue)
+                    ->count();
+
+                if ($count > 0) {
+                    $usages[] = "{$check['table']} ({$count} سجل)";
+                }
+            }
+
+            if (!empty($usages)) {
+                throw new RuntimeException(
+                    "لا يمكن تغيير ({$label}) لأن القيمة الحالية مستخدمة في عمليات سابقة: " .
+                    implode('، ', $usages) .
+                    ". يرجى إبقاء القيمة الحالية أو إزالة الاعتماد عليها أولاً."
+                );
+            }
+        }
+    }
+
+    private function appendKaratName($settings, int $companyId)
+    {
+        if (!$settings) {
+            return $settings;
+        }
+
+        $karatName = null;
+
+        if ($settings->default_karat_id) {
+            $karatName = Karat::where('company_id', $companyId)
+                ->where('id', $settings->default_karat_id)
+                ->value('name');
+        }
+
+        $settings->default_karat_name = $karatName;
+
+        return $settings;
     }
 
     private function loadOptions(int $companyId): array

@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\SafeController;
 use App\Http\Controllers\Api\BankController;
 use App\Http\Controllers\Api\CompanyInfoController;
 use App\Http\Controllers\Api\BranchController;
+use App\Http\Controllers\Api\CompanyAccountMappingController;
 use App\Http\Controllers\Api\CompanyController;
 use App\Http\Controllers\Api\CompanySettingController;
 use App\Http\Controllers\Api\CostCenterController;
@@ -147,7 +148,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/accounts/name/{name}',    [AccountController::class, 'byName']);
         Route::get('/accounts/{id}',           [AccountController::class, 'show'])->whereNumber('id');
         Route::get('/accounts/{id}/edit',      [AccountController::class, 'edit'])->whereNumber('id');
+        // الحسابات الوسيطة
+        Route::get('/company-account-mappings', [CompanyAccountMappingController::class, 'show']);
+        Route::put('/company-account-mappings', [CompanyAccountMappingController::class, 'update']);
     });
+
     Route::middleware('permission:accounts.create')->post  ('/accounts', [AccountController::class, 'store']);
     Route::middleware('permission:accounts.edit')->put     ('/accounts/{id}', [AccountController::class, 'update'])->whereNumber('id');
     Route::middleware('permission:accounts.delete')->delete('/accounts/{id}', [AccountController::class, 'destroy'])->whereNumber('id');

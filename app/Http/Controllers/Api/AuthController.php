@@ -18,52 +18,59 @@ use Throwable;
 class AuthController extends Controller
 {
     private function buildSettingsData(?CompanySetting $settings, int $companyId): ?array
-{
-    if (!$settings) {
-        return null;
+    {
+        if (!$settings) {
+            return null;
+        }
+
+        $defaultKaratName = null;
+        if ($settings->default_karat_id) {
+            $defaultKaratName = Karat::where('company_id', $companyId)
+                ->where('id', $settings->default_karat_id)
+                ->value('name');
+        }
+
+        return [
+            // الذهب / العيار
+            'default_karat_name'         => $defaultKaratName ?? $settings->default_karat_name,
+            'default_karat_id'           => $settings->default_karat_id,
+
+            // المخازن
+            'default_store_id'           => $settings->default_store_id,
+            'default_pure_store_id'      => $settings->default_pure_store_id,
+            'default_scrap_store_id'     => $settings->default_scrap_store_id,
+            'default_worked_store_id'    => $settings->default_worked_store_id,
+
+            // الصنف والتصنيف الافتراضي
+            'default_item_id'            => $settings->default_item_id,
+            'default_item_name'          => $settings->default_item_name,
+            'default_item_type'          => $settings->default_item_type,
+            'default_gold_type'          => $settings->default_gold_type,
+            'default_category_id'        => $settings->default_category_id,
+            'default_category_name'      => $settings->default_category_name,
+
+            // الفروع والعملاء والموردين
+            'default_branch_id'          => $settings->default_branch_id,
+            'default_customer_id'        => $settings->default_customer_id,
+            'default_supplier_id'        => $settings->default_supplier_id,
+
+            // الخزائن والبنوك ومراكز التكلفة
+            'default_safe_id'            => $settings->default_safe_id,
+            'default_bank_id'            => $settings->default_bank_id,
+            'default_cost_center_id'     => $settings->default_cost_center_id,
+
+            // الضرائب وإظهارها
+            'tax_enabled'                => (bool) ($settings->tax_enabled ?? true),
+            'print_show_tax'             => (bool) ($settings->print_show_tax ?? true),
+            'show_tax_pure_gold'         => (bool) ($settings->show_tax_pure_gold ?? true),
+            'show_tax_worked_gold'       => (bool) ($settings->show_tax_worked_gold ?? true),
+            'show_tax_making_wage'       => (bool) ($settings->show_tax_making_wage ?? true),
+
+            // الإشعارات
+            'notifications_enabled'      => (bool) ($settings->notifications_enabled ?? true),
+            'notification_sound_enabled' => (bool) ($settings->notification_sound_enabled ?? true),
+        ];
     }
-
-    $defaultKaratName = null;
-    if ($settings->default_karat_id) {
-        $defaultKaratName = Karat::where('company_id', $companyId)
-            ->where('id', $settings->default_karat_id)
-            ->value('name');
-    }
-
-    return [
-        // الذهب / العيار
-        'default_karat_name'         => $defaultKaratName ?? $settings->default_karat_name,
-        'default_karat_id'           => $settings->default_karat_id,
-
-        // المخازن
-        'default_store_id'           => $settings->default_store_id,
-        'default_pure_store_id'      => $settings->default_pure_store_id,
-        'default_scrap_store_id'     => $settings->default_scrap_store_id,
-        'default_worked_store_id'    => $settings->default_worked_store_id,
-
-        // الصنف والتصنيف الافتراضي
-        'default_item_id'            => $settings->default_item_id,
-        'default_item_name'          => $settings->default_item_name,
-        'default_item_type'          => $settings->default_item_type,
-        'default_gold_type'          => $settings->default_gold_type,
-        'default_category_id'        => $settings->default_category_id,
-        'default_category_name'      => $settings->default_category_name,
-
-        // الفروع والعملاء والموردين
-        'default_branch_id'          => $settings->default_branch_id,
-        'default_customer_id'        => $settings->default_customer_id,
-        'default_supplier_id'        => $settings->default_supplier_id,
-
-        // الخزائن والبنوك ومراكز التكلفة
-        'default_safe_id'            => $settings->default_safe_id,
-        'default_bank_id'            => $settings->default_bank_id,
-        'default_cost_center_id'     => $settings->default_cost_center_id,
-
-        // الإشعارات
-        'notifications_enabled'      => (bool) ($settings->notifications_enabled ?? true),
-        'notification_sound_enabled' => (bool) ($settings->notification_sound_enabled ?? true),
-    ];
-}
 
     public function checkCredentials(Request $request)
     {

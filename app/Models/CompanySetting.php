@@ -47,6 +47,9 @@ class CompanySetting extends Model
         'allow_negative_stock',
         'allow_negative_gold',
         'print_show_tax',
+        'show_tax_pure_gold',
+        'show_tax_worked_gold',
+        'show_tax_making_wage',
         'print_notes',
         'notifications_enabled',
         'wage_notifications_enabled',
@@ -58,7 +61,7 @@ class CompanySetting extends Model
         'invoice_notifications_enabled',
         'voucher_notifications_enabled',
         'custom_note',
-        'notification_sound_enabled' ,
+        'notification_sound_enabled',
     ];
 
     protected $casts = [
@@ -86,6 +89,9 @@ class CompanySetting extends Model
         'allow_negative_stock' => 'boolean',
         'allow_negative_gold' => 'boolean',
         'print_show_tax' => 'boolean',
+        'show_tax_pure_gold' => 'boolean',
+        'show_tax_worked_gold' => 'boolean',
+        'show_tax_making_wage' => 'boolean',
         'notifications_enabled' => 'boolean',
         'wage_notifications_enabled' => 'boolean',
         'wage_notify_after_days' => 'integer',

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Account;
+use App\Models\CompanyAccountMapping;
 use App\Models\DocumentType;
 use App\Models\JournalEntry;
 use App\Models\Karat;
@@ -11,9 +12,6 @@ use RuntimeException;
 
 class ClosingService
 {
-    private const GOLD_CLEARING_ACC_NO = '1320001';
-    private const CASH_CLEARING_ACC_NO = '1320002';
-
     public function __construct(private MasterService $master) {}
 
     public function docTypeId(string $code, int $companyId): ?int
@@ -33,6 +31,53 @@ class ClosingService
         if ($karatId) return (int)$karatId;
 
         return (int)(Karat::orderBy('id', 'asc')->value('id') ?? 1);
+    }
+
+    /**
+     * ✅ قراءة أرقام الحسابات الوسيطة من الجدول حسب نوع التسكير
+     *    - sales:    sale_gold_settlement_acc_no + sale_cash_settlement_acc_no
+     *    - purchase: purchase_gold_settlement_acc_no + purchase_cash_settlement_acc_no
+     */
+    private function getSettlementAccNos(int $companyId, string $kind): array
+    {
+        $mapping = CompanyAccountMapping::where('company_id', $companyId)->first();
+
+        if (!$mapping) {
+            throw new RuntimeException(
+                'لم يتم إعداد الحسابات الوسيطة لهذه الشركة. يرجى إعدادها من صفحة (الحسابات الوسيطة) قبل تنفيذ التسكير'
+            );
+        }
+
+        $isSales = $kind === 'sales';
+
+        $goldAccNo = $isSales
+            ? $mapping->sale_gold_settlement_acc_no
+            : $mapping->purchase_gold_settlement_acc_no;
+
+        $cashAccNo = $isSales
+            ? $mapping->sale_cash_settlement_acc_no
+            : $mapping->purchase_cash_settlement_acc_no;
+
+        if (empty(trim((string)$goldAccNo))) {
+            throw new RuntimeException(
+                $isSales
+                    ? 'لم يتم تحديد (حساب تسكير مبيعات ذهب) في الحسابات الوسيطة'
+                    : 'لم يتم تحديد (حساب تسكير مشتريات ذهب) في الحسابات الوسيطة'
+            );
+        }
+
+        if (empty(trim((string)$cashAccNo))) {
+            throw new RuntimeException(
+                $isSales
+                    ? 'لم يتم تحديد (حساب تسكير مبيعات مبالغ) في الحسابات الوسيطة'
+                    : 'لم يتم تحديد (حساب تسكير مشتريات مبالغ) في الحسابات الوسيطة'
+            );
+        }
+
+        return [
+            'gold' => trim((string)$goldAccNo),
+            'cash' => trim((string)$cashAccNo),
+        ];
     }
 
     public function normalizeClosingPayload(array $data, int $companyId): array
@@ -89,13 +134,16 @@ class ClosingService
             throw new RuntimeException("حساب الطرف المقابل ({$contactAccNo}) غير موجود أو غير مفعل");
         }
 
+        // ✅ قراءة أرقام الحسابات الوسيطة من الجدول
+        $accNos = $this->getSettlementAccNos($companyId, $kind);
+
         $goldAccount = Account::where('company_id', $companyId)
-            ->where('acc_no', self::GOLD_CLEARING_ACC_NO)
+            ->where('acc_no', $accNos['gold'])
             ->where('is_active', 1)
             ->first();
 
         $cashAccount = Account::where('company_id', $companyId)
-            ->where('acc_no', self::CASH_CLEARING_ACC_NO)
+            ->where('acc_no', $accNos['cash'])
             ->where('is_active', 1)
             ->first();
 
@@ -112,7 +160,10 @@ class ClosingService
 
         if ($hasGold) {
             if (!$goldAccount) {
-                throw new RuntimeException('حساب متداول بيع وشراء ذهب (1320001) غير موجود أو غير مفعل');
+                throw new RuntimeException(
+                    "حساب تسكير " . ($kind === 'sales' ? 'مبيعات' : 'مشتريات') .
+                    " ذهب ({$accNos['gold']}) غير موجود أو غير مفعل في دليل الحسابات"
+                );
             }
 
             $weight = round((float)($data['net_weight'] ?? 0), 3);
@@ -147,7 +198,10 @@ class ClosingService
             throw new RuntimeException('يجب إدخال وزن ذهب أو مبلغ لتنفيذ التسكير');
         }
         if ($totalMoneyForCounter > 0 && !$cashAccount) {
-            throw new RuntimeException('حساب متداول بيع وشراء مبالغ (1320002) غير موجود أو غير مفعل');
+            throw new RuntimeException(
+                "حساب تسكير " . ($kind === 'sales' ? 'مبيعات' : 'مشتريات') .
+                " مبالغ ({$accNos['cash']}) غير موجود أو غير مفعل في دليل الحسابات"
+            );
         }
 
         $lines = [];

@@ -353,9 +353,9 @@ class SalesInvoiceController extends Controller
             ->where('company_id', $companyId)
             ->where('is_active', 1);
 
+
         if ($goldType === 'pure') {
-            $k24Ids = $karats->filter(fn($k) => (float) $k->the_value === 24.0 || str_contains((string) $k->name, '24'))->pluck('id');
-            $itemsQuery->whereIn('karat_id', $k24Ids);
+            $itemsQuery->where('gold_type', 'pure');
         }
 
         return response()->json([
@@ -610,7 +610,7 @@ class SalesInvoiceController extends Controller
 
 
 
-    
+
 
 
 }
