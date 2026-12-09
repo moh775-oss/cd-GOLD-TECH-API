@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\PaymentVoucherController;
 use App\Http\Controllers\Api\PermissionController;
 use App\Http\Controllers\Api\PurchaseClosingController;
 use App\Http\Controllers\Api\ReceiptVoucherController;
+use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RoleController;
 use App\Http\Controllers\Api\SalesClosingController;
 use App\Http\Controllers\Api\SalesInvoiceController;
@@ -163,6 +164,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/contacts/create',    [ContactController::class, 'create']);
         Route::get('/contacts/{id}',      [ContactController::class, 'show'])->whereNumber('id');
         Route::get('/contacts/{id}/edit', [ContactController::class, 'edit'])->whereNumber('id');
+    
+
+        Route::get('/reports/account-balances/options', [AccountController::class, 'reportOptions']);
+        Route::get('/reports/account-balances', [AccountController::class, 'balances']);
+            
     });
     Route::middleware('permission:contacts.create')->post  ('/contacts', [ContactController::class, 'store']);
     Route::middleware('permission:contacts.edit')->put     ('/contacts/{id}', [ContactController::class, 'update'])->whereNumber('id');
@@ -374,29 +380,41 @@ Route::middleware('auth:sanctum')->group(function () {
 
 
 
-   // ==================== مبيعات الصافي (عيار 24) ====================
+    // ==================== مبيعات الصافي (pure) ====================
     Route::middleware('permission:sales_net.view')->group(function () {
-        Route::get('/sales-net',            [SalesInvoiceController::class, 'indexNet']);
-        Route::get('/sales-net/create',     [SalesInvoiceController::class, 'createNet']);
-        Route::get('/sales-net/{id}',       [SalesInvoiceController::class, 'show'])->whereNumber('id');
-        Route::get('/sales-net/{id}/edit',  [SalesInvoiceController::class, 'editNet'])->whereNumber('id');
-        Route::get('/sales-net/{id}/print', [SalesInvoiceController::class, 'print'])->whereNumber('id');
+        Route::get('/sales-net',             [SalesInvoiceController::class, 'indexNet']);
+        Route::get('/sales-net/create',      [SalesInvoiceController::class, 'createNet']);
+        Route::get('/sales-net/{id}',        [SalesInvoiceController::class, 'show'])->whereNumber('id');
+        Route::get('/sales-net/{id}/edit',   [SalesInvoiceController::class, 'editNet'])->whereNumber('id');
+        Route::get('/sales-net/{id}/print',  [SalesInvoiceController::class, 'print'])->whereNumber('id');
     });
-    Route::middleware('permission:sales_net.create')->post  ('/sales-net',      [SalesInvoiceController::class, 'store']);
-    Route::middleware('permission:sales_net.edit')  ->put   ('/sales-net/{id}', [SalesInvoiceController::class, 'update'])->whereNumber('id');
-    Route::middleware('permission:sales_net.delete')->delete('/sales-net/{id}', [SalesInvoiceController::class, 'destroy'])->whereNumber('id');
+    Route::middleware('permission:sales_net.create')->post  ('/sales-net',       [SalesInvoiceController::class, 'store']);
+    Route::middleware('permission:sales_net.edit')  ->put   ('/sales-net/{id}',  [SalesInvoiceController::class, 'update'])->whereNumber('id');
+    Route::middleware('permission:sales_net.delete')->delete('/sales-net/{id}',  [SalesInvoiceController::class, 'destroy'])->whereNumber('id');
 
-    // ==================== مبيعات المصاغ (كل الأصناف) ====================
+    // ==================== مبيعات المصاغ (worked) ====================
     Route::middleware('permission:sales_jewelry.view')->group(function () {
-        Route::get('/sales-jewelry',            [SalesInvoiceController::class, 'indexJewelry']);
-        Route::get('/sales-jewelry/create',     [SalesInvoiceController::class, 'createJewelry']);
-        Route::get('/sales-jewelry/{id}',       [SalesInvoiceController::class, 'show'])->whereNumber('id');
-        Route::get('/sales-jewelry/{id}/edit',  [SalesInvoiceController::class, 'editJewelry'])->whereNumber('id');
-        Route::get('/sales-jewelry/{id}/print', [SalesInvoiceController::class, 'print'])->whereNumber('id');
+        Route::get('/sales-jewelry',             [SalesInvoiceController::class, 'indexJewelry']);
+        Route::get('/sales-jewelry/create',      [SalesInvoiceController::class, 'createJewelry']);
+        Route::get('/sales-jewelry/{id}',        [SalesInvoiceController::class, 'show'])->whereNumber('id');
+        Route::get('/sales-jewelry/{id}/edit',   [SalesInvoiceController::class, 'editJewelry'])->whereNumber('id');
+        Route::get('/sales-jewelry/{id}/print',  [SalesInvoiceController::class, 'print'])->whereNumber('id');
     });
-    Route::middleware('permission:sales_jewelry.create')->post  ('/sales-jewelry',      [SalesInvoiceController::class, 'store']);
-    Route::middleware('permission:sales_jewelry.edit')  ->put   ('/sales-jewelry/{id}', [SalesInvoiceController::class, 'update'])->whereNumber('id');
-    Route::middleware('permission:sales_jewelry.delete')->delete('/sales-jewelry/{id}', [SalesInvoiceController::class, 'destroy'])->whereNumber('id');
+    Route::middleware('permission:sales_jewelry.create')->post  ('/sales-jewelry',       [SalesInvoiceController::class, 'store']);
+    Route::middleware('permission:sales_jewelry.edit')  ->put   ('/sales-jewelry/{id}',  [SalesInvoiceController::class, 'update'])->whereNumber('id');
+    Route::middleware('permission:sales_jewelry.delete')->delete('/sales-jewelry/{id}',  [SalesInvoiceController::class, 'destroy'])->whereNumber('id');
+
+    // ==================== مبيعات الذهب العادي (gold) ====================
+    Route::middleware('permission:sales_net.view')->group(function () {
+        Route::get('/sales-gold',             [SalesInvoiceController::class, 'indexGold']);
+        Route::get('/sales-gold/create',      [SalesInvoiceController::class, 'createGold']);
+        Route::get('/sales-gold/{id}',        [SalesInvoiceController::class, 'show'])->whereNumber('id');
+        Route::get('/sales-gold/{id}/edit',   [SalesInvoiceController::class, 'editGold'])->whereNumber('id');
+        Route::get('/sales-gold/{id}/print',  [SalesInvoiceController::class, 'print'])->whereNumber('id');
+    });
+    Route::middleware('permission:sales_net.create')->post  ('/sales-gold',       [SalesInvoiceController::class, 'store']);
+    Route::middleware('permission:sales_net.edit')  ->put   ('/sales-gold/{id}',  [SalesInvoiceController::class, 'update'])->whereNumber('id');
+    Route::middleware('permission:sales_net.delete')->delete('/sales-gold/{id}',  [SalesInvoiceController::class, 'destroy'])->whereNumber('id');
 
 
 
@@ -406,8 +424,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
 
 
-
-
+    Route::get('/reports/gold-center-dashboard', [ReportController::class, 'goldCenterDashboard']);
 
 
 

@@ -17,6 +17,7 @@ use App\Models\Store;
 use App\Models\Tax;
 use App\Services\DocumentNumberService;
 use App\Services\MasterService;
+use App\Services\SalesInvoiceJournalService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -26,11 +27,12 @@ class SalesInvoiceController extends Controller
 {
     public function __construct(
         private MasterService $masterService,
-        private DocumentNumberService $numberService
+        private DocumentNumberService $numberService,
+        private SalesInvoiceJournalService $journalService
     ) {}
 
     // ============================================================
-    //             دوال الصافي (pure - عيار 24)
+    //             الصافي (pure)
     // ============================================================
 
     public function indexNet(Request $request)
@@ -50,7 +52,7 @@ class SalesInvoiceController extends Controller
     }
 
     // ============================================================
-    //             دوال المصاغ (worked - كل الأصناف)
+    //             المصاغ (worked)
     // ============================================================
 
     public function indexJewelry(Request $request)
@@ -70,7 +72,27 @@ class SalesInvoiceController extends Controller
     }
 
     // ============================================================
-    //             الاستعراض والطباعة والحفظ والتعديل والحذف
+    //             الذهب العادي (gold)
+    // ============================================================
+
+    public function indexGold(Request $request)
+    {
+        $request->merge(['gold_type' => 'gold']);
+        return $this->indexByGoldType($request, 'gold', 'تقرير مبيعات الذهب');
+    }
+
+    public function createGold(Request $request)
+    {
+        return $this->buildCreateResponse($request, 'gold');
+    }
+
+    public function editGold(Request $request, int $id)
+    {
+        return $this->buildEditResponse($request, $id, 'gold');
+    }
+
+    // ============================================================
+    //             عرض / طباعة
     // ============================================================
 
     public function show(Request $request, int $id)
@@ -80,10 +102,20 @@ class SalesInvoiceController extends Controller
             ->find($id);
 
         if (!$invoice) {
-            return response()->json(['success' => false, 'message' => 'فاتورة المبيعات غير موجودة', 'data' => null, 'code' => 404], 404);
+            return response()->json([
+                'success' => false,
+                'message' => 'الفاتورة غير موجودة',
+                'data' => null,
+                'code' => 404,
+            ], 404);
         }
 
-        return response()->json(['success' => true, 'message' => 'تم الجلب', 'data' => $invoice, 'code' => 200]);
+        return response()->json([
+            'success' => true,
+            'message' => 'تم الجلب',
+            'data' => $invoice,
+            'code' => 200,
+        ]);
     }
 
     public function print(Request $request, int $id)
@@ -93,14 +125,19 @@ class SalesInvoiceController extends Controller
             ->find($id);
 
         if (!$invoice) {
-            return response()->json(['success' => false, 'message' => 'فاتورة المبيعات غير موجودة', 'data' => null, 'code' => 404], 404);
+            return response()->json([
+                'success' => false,
+                'message' => 'الفاتورة غير موجودة',
+                'data' => null,
+                'code' => 404,
+            ], 404);
         }
 
         $companySetting = CompanySetting::where('company_id', $request->user()->company_id)->first();
 
         return response()->json([
             'success' => true,
-            'message' => 'بيانات طباعة فاتورة المبيعات',
+            'message' => 'بيانات طباعة الفاتورة',
             'data'    => [
                 'invoice'          => $invoice,
                 'company_settings' => $companySetting,
@@ -110,6 +147,10 @@ class SalesInvoiceController extends Controller
             'code' => 200,
         ]);
     }
+
+    // ============================================================
+    //             الحفظ (store) — إنشاء الفاتورة + القيد
+    // ============================================================
 
     public function store(Request $request)
     {
@@ -132,7 +173,14 @@ class SalesInvoiceController extends Controller
                     ? (int) $data['doc_no']
                     : ($docType ? $this->numberService->generate($companyId, $branchId, $docType->id) : 1);
 
-                $prepared = $this->prepareDetailsAndTotals($data['details'], $companyId, $branchId, $userId, $headerGoldType, $data);
+                $prepared = $this->prepareDetailsAndTotals(
+                    $data['details'],
+                    $companyId,
+                    $branchId,
+                    $userId,
+                    $headerGoldType,
+                    $data
+                );
 
                 $paidAmount      = (float) ($data['paid_amount'] ?? 0);
                 $totalAmount     = $prepared['totals']['total_amount'];
@@ -177,6 +225,9 @@ class SalesInvoiceController extends Controller
 
                 $invoice->details()->createMany($prepared['details']);
 
+                // ✅ إنشاء القيد المحاسبي تلقائياً
+                $this->journalService->create($invoice);
+
                 return $invoice->load(['contact', 'store', 'details.item', 'details.karat']);
             });
 
@@ -190,12 +241,16 @@ class SalesInvoiceController extends Controller
             Log::error('SalesInvoiceController@store: ' . $e->getMessage());
             return response()->json([
                 'success' => false,
-                'message' => 'فشل حفظ فاتورة المبيعات: ' . $e->getMessage(),
+                'message' => 'فشل حفظ الفاتورة: ' . $e->getMessage(),
                 'data'    => null,
                 'code'    => 500,
             ], 500);
         }
     }
+
+    // ============================================================
+    //             التعديل (update) — حذف القيد القديم + إنشاء جديد
+    // ============================================================
 
     public function update(Request $request, int $id)
     {
@@ -204,11 +259,21 @@ class SalesInvoiceController extends Controller
 
         $invoice = SalesInvoice::with('details')->where('company_id', $companyId)->find($id);
         if (!$invoice) {
-            return response()->json(['success' => false, 'message' => 'فاتورة المبيعات غير موجودة', 'data' => null, 'code' => 404], 404);
+            return response()->json([
+                'success' => false,
+                'message' => 'الفاتورة غير موجودة',
+                'data' => null,
+                'code' => 404,
+            ], 404);
         }
 
         if ($invoice->status === 'posted' && !$request->boolean('allow_posted_edit', false)) {
-            return response()->json(['success' => false, 'message' => 'لا يمكن تعديل فاتورة مرحّلة مباشرة', 'data' => null, 'code' => 422], 422);
+            return response()->json([
+                'success' => false,
+                'message' => 'لا يمكن تعديل فاتورة مرحّلة مباشرة',
+                'data' => null,
+                'code' => 422,
+            ], 422);
         }
 
         $data = $this->validatePayload($request, true);
@@ -218,7 +283,15 @@ class SalesInvoiceController extends Controller
             $updated = DB::transaction(function () use ($invoice, $data, $companyId, $branchId, $userId) {
                 $detailsInput   = $data['details'] ?? $invoice->details->toArray();
                 $headerGoldType = $data['gold_type'] ?? $invoice->gold_type ?? 'worked';
-                $prepared       = $this->prepareDetailsAndTotals($detailsInput, $companyId, $branchId, $userId, $headerGoldType, $data);
+
+                $prepared = $this->prepareDetailsAndTotals(
+                    $detailsInput,
+                    $companyId,
+                    $branchId,
+                    $userId,
+                    $headerGoldType,
+                    $data
+                );
 
                 $paidAmount      = (float) ($data['paid_amount'] ?? $invoice->paid_amount);
                 $totalAmount     = $prepared['totals']['total_amount'];
@@ -263,12 +336,16 @@ class SalesInvoiceController extends Controller
                     $invoice->details()->createMany($prepared['details']);
                 }
 
+                // ✅ حذف القيد القديم + إنشاء قيد جديد
+                $this->journalService->delete($invoice);
+                $this->journalService->create($invoice);
+
                 return $invoice->load(['contact', 'store', 'details.item', 'details.karat']);
             });
 
             return response()->json([
                 'success' => true,
-                'message' => 'تم تحديث فاتورة المبيعات بنجاح',
+                'message' => 'تم تحديث الفاتورة بنجاح',
                 'data'    => $updated,
                 'code'    => 200,
             ]);
@@ -276,12 +353,16 @@ class SalesInvoiceController extends Controller
             Log::error('SalesInvoiceController@update: ' . $e->getMessage());
             return response()->json([
                 'success' => false,
-                'message' => 'فشل تحديث فاتورة المبيعات: ' . $e->getMessage(),
+                'message' => 'فشل تحديث الفاتورة: ' . $e->getMessage(),
                 'data'    => null,
                 'code'    => 500,
             ], 500);
         }
     }
+
+    // ============================================================
+    //             الحذف (destroy) — حذف القيد + الفاتورة
+    // ============================================================
 
     public function destroy(Request $request, int $id)
     {
@@ -289,23 +370,44 @@ class SalesInvoiceController extends Controller
         $invoice = SalesInvoice::with('details')->where('company_id', $companyId)->find($id);
 
         if (!$invoice) {
-            return response()->json(['success' => false, 'message' => 'فاتورة المبيعات غير موجودة', 'data' => null, 'code' => 404], 404);
+            return response()->json([
+                'success' => false,
+                'message' => 'الفاتورة غير موجودة',
+                'data' => null,
+                'code' => 404,
+            ], 404);
         }
 
         if ($invoice->status === 'posted') {
-            return response()->json(['success' => false, 'message' => 'لا يمكن حذف فاتورة مرحّلة', 'data' => null, 'code' => 422], 422);
+            return response()->json([
+                'success' => false,
+                'message' => 'لا يمكن حذف فاتورة مرحّلة',
+                'data' => null,
+                'code' => 422,
+            ], 422);
         }
 
         try {
             DB::transaction(function () use ($invoice) {
+                $this->journalService->delete($invoice);
                 $invoice->details()->delete();
                 $invoice->delete();
             });
 
-            return response()->json(['success' => true, 'message' => 'تم حذف فاتورة المبيعات بنجاح', 'data' => null, 'code' => 200]);
+            return response()->json([
+                'success' => true,
+                'message' => 'تم حذف الفاتورة بنجاح',
+                'data' => null,
+                'code' => 200,
+            ]);
         } catch (Throwable $e) {
             Log::error('SalesInvoiceController@destroy: ' . $e->getMessage());
-            return response()->json(['success' => false, 'message' => 'فشل حذف فاتورة المبيعات: ' . $e->getMessage(), 'data' => null, 'code' => 500], 500);
+            return response()->json([
+                'success' => false,
+                'message' => 'فشل حذف الفاتورة: ' . $e->getMessage(),
+                'data' => null,
+                'code' => 500,
+            ], 500);
         }
     }
 
@@ -353,26 +455,63 @@ class SalesInvoiceController extends Controller
             ->where('company_id', $companyId)
             ->where('is_active', 1);
 
-
+        // ✅ فلترة الأصناف حسب النوع (يدعم gold_type و item_type)
         if ($goldType === 'pure') {
-            $itemsQuery->where('gold_type', 'pure');
+            $itemsQuery->where(function ($q) {
+                $q->where('gold_type', 'pure')
+                  ->orWhere('item_type', 'pure');
+            });
+        } elseif (in_array($goldType, ['gold', 'scrap'], true)) {
+            $itemsQuery->where(function ($q) {
+                $q->whereIn('gold_type', ['gold', 'scrap'])
+                  ->orWhereIn('item_type', ['gold', 'scrap']);
+            });
+        } elseif ($goldType === 'worked') {
+            $itemsQuery->where(function ($q) {
+                $q->where('gold_type', 'worked')
+                  ->orWhere('item_type', 'worked')
+                  ->orWhereNull('gold_type');
+            });
         }
+
+        $cols = [
+            'id', 'code', 'name', 'item_type', 'gold_type', 'karat_id',
+            'weight', 'stone_weight', 'sale_price', 'making_charge_sale',
+        ];
+
+        $items = (clone $itemsQuery)->orderBy('id')->get($cols);
+
+        // في حال عدم وجود أصناف مطابقة للنوع المحدد، اجلب الأصناف النشطة للشركة
+        if ($items->isEmpty()) {
+            $items = Item::with('karat')
+                ->where('company_id', $companyId)
+                ->where('is_active', 1)
+                ->orderBy('id')
+                ->get($cols);
+        }
+
+        $message = match ($goldType) {
+            'pure'   => 'بيانات نموذج مبيعات الصافي',
+            'gold'   => 'بيانات نموذج مبيعات الذهب',
+            'scrap'  => 'بيانات نموذج مبيعات الذهب',
+            default  => 'بيانات نموذج مبيعات المصاغ',
+        };
 
         return response()->json([
             'success' => true,
-            'message' => $goldType === 'pure' ? 'بيانات نموذج مبيعات الصافي' : 'بيانات نموذج مبيعات المصاغ',
+            'message' => $message,
             'data'    => [
                 'gold_type'    => $goldType,
                 'next_doc_no'  => $nextDocNo,
-                'contacts'     => Contact::where('company_id', $companyId)->where('is_active', 1)->orderBy('id', 'asc')->get(['id', 'name', 'phone']),
-                'stores'       => Store::where('company_id', $companyId)->where('is_active', 1)->orderBy('id', 'asc')->get(['id', 'name']),
-                'safes'        => Safe::where('company_id', $companyId)->where('is_active', 1)->orderBy('id', 'asc')->get(['id', 'name']),
-                'banks'        => Bank::where('company_id', $companyId)->where('is_active', 1)->orderBy('id', 'asc')->get(['id', 'name']),
-                'cost_centers' => CostCenter::where('company_id', $companyId)->where('is_active', 1)->orderBy('id', 'asc')->get(['id', 'name']),
+                'contacts'     => Contact::where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->get(['id', 'name', 'phone']),
+                'stores'       => Store::where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->get(['id', 'name']),
+                'safes'        => Safe::where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->get(['id', 'name']),
+                'banks'        => Bank::where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->get(['id', 'name']),
+                'cost_centers' => CostCenter::where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->get(['id', 'name']),
                 'karats'       => $karats,
-                'taxes'        => Tax::where('company_id', $companyId)->where('is_active', 1)->orderBy('id', 'asc')->get(['id', 'name', 'rate']),
-                'currencies'   => Currency::where('company_id', $companyId)->where('is_active', 1)->orderBy('id', 'asc')->get(['id', 'code', 'name', 'symbol']),
-                'items'        => $itemsQuery->orderBy('id', 'asc')->get(['id', 'code', 'name', 'item_type', 'gold_type', 'karat_id', 'weight', 'stone_weight', 'sale_price', 'making_charge_sale']),
+                'taxes'        => Tax::where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->get(['id', 'name', 'rate']),
+                'currencies'   => Currency::where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->get(['id', 'code', 'name', 'symbol']),
+                'items'        => $items,
             ],
             'code' => 200,
         ]);
@@ -384,7 +523,12 @@ class SalesInvoiceController extends Controller
         $invoice = SalesInvoice::with('details')->where('company_id', $companyId)->find($id);
 
         if (!$invoice) {
-            return response()->json(['success' => false, 'message' => 'فاتورة المبيعات غير موجودة', 'data' => null, 'code' => 404], 404);
+            return response()->json([
+                'success' => false,
+                'message' => 'الفاتورة غير موجودة',
+                'data' => null,
+                'code' => 404,
+            ], 404);
         }
 
         $formData = $this->buildCreateResponse($request, $goldType)->getData(true)['data'] ?? [];
@@ -392,7 +536,7 @@ class SalesInvoiceController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'بيانات تعديل فاتورة المبيعات',
+            'message' => 'بيانات تعديل الفاتورة',
             'data'    => $formData,
             'code'    => 200,
         ]);
@@ -422,8 +566,8 @@ class SalesInvoiceController extends Controller
             $s = $request->search;
             $query->where(function ($w) use ($s) {
                 $w->where('doc_no', 'LIKE', "%{$s}%")
-                  ->orWhere('notes', 'LIKE', "%{$s}%")
-                  ->orWhereHas('contact', fn($c) => $c->where('name', 'LIKE', "%{$s}%"));
+                    ->orWhere('notes', 'LIKE', "%{$s}%")
+                    ->orWhereHas('contact', fn($c) => $c->where('name', 'LIKE', "%{$s}%"));
             });
         }
     }
@@ -448,7 +592,7 @@ class SalesInvoiceController extends Controller
             'tax_rate'          => 'nullable|numeric|min:0',
             'paid_amount'       => 'nullable|numeric|min:0',
             'transaction_type'  => 'nullable|string|max:20',
-            'gold_type'         => 'nullable|string|in:pure,worked,scrap',
+            'gold_type'         => 'nullable|string|in:pure,worked,gold,scrap',
             'status'            => 'nullable|string|in:draft,posted,cancelled',
             'notes'             => 'nullable|string|max:500',
 
@@ -456,7 +600,7 @@ class SalesInvoiceController extends Controller
             'details.*.store_id'         => 'nullable|integer',
             'details.*.item_id'          => 'nullable|integer',
             'details.*.karat_id'         => 'nullable|integer',
-            'details.*.gold_type'        => 'nullable|string|in:pure,worked,scrap',
+            'details.*.gold_type'        => 'nullable|string|in:pure,worked,gold,scrap',
             'details.*.description'      => 'nullable|string|max:300',
             'details.*.weight'           => 'nullable|numeric|min:0',
             'details.*.original_weight'  => 'nullable|numeric|min:0',
@@ -498,35 +642,44 @@ class SalesInvoiceController extends Controller
             'total_amount'          => 0.0,
         ];
 
-        foreach ($rawDetails as $line) {$lineGoldType   = $line['gold_type'] ?? $headerGoldType;
+        foreach ($rawDetails as $line) {
+            $lineGoldType   = $line['gold_type'] ?? $headerGoldType;
             $qty            = (float) ($line['quantity'] ?? 1);
-            $stoneWeight    =$lineGoldType === 'pure' ? 0.0 : (float) ($line['stone_weight'] ?? 0);$originalWeight = (float) ($line['original_weight'] ?? ($line['weight'] ?? 0));
-            $netWeight      =$lineGoldType === 'pure'
-                ? $originalWeight
-                : (isset($line['net_weight']) && (float)$line['net_weight'] > 0
-                    ? (float) $line['net_weight']
-                    : round(max(0, $originalWeight -$stoneWeight), 3));
-            $weight         =$netWeight;
+            $stoneWeight    = $lineGoldType === 'pure' ? 0.0 : (float) ($line['stone_weight'] ?? 0);
+            $originalWeight = (float) ($line['original_weight'] ?? ($line['weight'] ?? 0));
 
-            $grossWeight = isset($line['gross_weight']) && (float)$line['gross_weight'] > 0
+            $netWeight = $lineGoldType === 'pure'
+                ? $originalWeight
+                : (isset($line['net_weight']) && (float) $line['net_weight'] > 0
+                    ? (float) $line['net_weight']
+                    : round(max(0, $originalWeight - $stoneWeight), 3));
+
+            $weight = $netWeight;
+
+            $grossWeight = isset($line['gross_weight']) && (float) $line['gross_weight'] > 0
                 ? round((float) $line['gross_weight'], 3)
                 : (!empty($line['karat_id'])
-                    ? $this->masterService->calibrateGoldWeight($companyId, (int) $line['karat_id'],$netWeight)
+                    ? $this->masterService->calibrateGoldWeight($companyId, (int) $line['karat_id'], $netWeight)
                     : round($netWeight, 3));
 
-            $gramPrice    = (float) ($line['gram_price'] ?? 0);$makingCharge = $lineGoldType === 'pure' ? 0.0 : (float) ($line['making_charge'] ?? 0);
+            $gramPrice    = (float) ($line['gram_price'] ?? 0);
+            $makingCharge = $lineGoldType === 'pure' ? 0.0 : (float) ($line['making_charge'] ?? 0);
 
             $lineMakingTot  = round($netWeight * $makingCharge, 2);
-            $priceBeforeTax = round(($netWeight * $gramPrice) +$lineMakingTot, 2);
+            $priceBeforeTax = round(($netWeight * $gramPrice) + $lineMakingTot, 2);
 
-            $discPercent = (float) ($line['discount_percent'] ?? 0);$discAmount  = isset($line['discount_amount']) && (float)$line['discount_amount'] > 0
+            $discPercent = (float) ($line['discount_percent'] ?? 0);
+            $discAmount  = isset($line['discount_amount']) && (float) $line['discount_amount'] > 0
                 ? round((float) $line['discount_amount'], 2)
                 : round($priceBeforeTax * ($discPercent / 100), 2);
 
-            $priceAfterDisc = round(max(0,$priceBeforeTax - $discAmount), 2);$taxRate        = (float) ($line['tax_rate'] ?? ($headerData['tax_rate'] ?? 0));
-            $taxAmount      = round($priceAfterDisc * ($taxRate / 100), 2);$priceWithTax   = round($priceAfterDisc +$taxAmount, 2);
+            $priceAfterDisc = round(max(0, $priceBeforeTax - $discAmount), 2);
+            $taxRate        = (float) ($line['tax_rate'] ?? ($headerData['tax_rate'] ?? 0));
+            $taxAmount      = round($priceAfterDisc * ($taxRate / 100), 2);
+            $priceWithTax   = round($priceAfterDisc + $taxAmount, 2);
 
-            $lineExRate     = (float) ($line['exchange_rate'] ?? ($headerData['exchange_rate'] ?? 1));$priceWithEx    = round($priceWithTax * $lineExRate, 2);
+            $lineExRate  = (float) ($line['exchange_rate'] ?? ($headerData['exchange_rate'] ?? 1));
+            $priceWithEx = round($priceWithTax * $lineExRate, 2);
 
             $rows[] = [
                 'company_id'           => $companyId,
@@ -546,11 +699,11 @@ class SalesInvoiceController extends Controller
                 'quantity'             => round($qty, 3),
                 'tax_id'               => $line['tax_id'] ?? ($headerData['tax_id'] ?? null),
                 'tax_rate'             => round($taxRate, 4),
-                'price_before_tax'     =>$priceBeforeTax,
+                'price_before_tax'     => $priceBeforeTax,
                 'tax_amount'           => $taxAmount,
                 'discount_amount'      => $discAmount,
                 'discount_percent'     => round($discPercent, 4),
-                'price_after_discount' =>$priceAfterDisc,
+                'price_after_discount' => $priceAfterDisc,
                 'price_with_tax'       => $priceWithTax,
                 'currency_id'          => $line['currency_id'] ?? ($headerData['currency_id'] ?? null),
                 'exchange_rate'        => $lineExRate,
@@ -559,32 +712,40 @@ class SalesInvoiceController extends Controller
                 'user_id'              => $userId,
             ];
 
-            $totals['price_before_tax']      +=$priceBeforeTax;
-            $totals['tax_amount']            +=$taxAmount;
-            $totals['discount_amount']       +=$discAmount;
-            $totals['price_after_discount']  +=$priceAfterDisc;
-            $totals['price_with_tax']        +=$priceWithTax;
-            $totals['total_weight']          +=$weight;
-            $totals['total_quantity']        +=$qty;
-            $totals['total_original_weight'] +=$originalWeight;
-            $totals['total_gross_weight']    +=$grossWeight;
-            $totals['total_making']          +=$lineMakingTot;
-            $totals['total_amount']          +=$priceWithTax;
+            $totals['price_before_tax']      += $priceBeforeTax;
+            $totals['tax_amount']            += $taxAmount;
+            $totals['discount_amount']       += $discAmount;
+            $totals['price_after_discount']  += $priceAfterDisc;
+            $totals['price_with_tax']        += $priceWithTax;
+            $totals['total_weight']          += $weight;
+            $totals['total_quantity']        += $qty;
+            $totals['total_original_weight'] += $originalWeight;
+            $totals['total_gross_weight']    += $grossWeight;
+            $totals['total_making']          += $lineMakingTot;
+            $totals['total_amount']          += $priceWithTax;
         }
 
-        foreach ($totals as $k =>$v) {
+        foreach ($totals as $k => $v) {
             $totals[$k] = str_contains($k, 'weight') || str_contains($k, 'quantity')
                 ? round($v, 3)
                 : round($v, 2);
         }
 
-        return ['details' => $rows, 'totals' =>$totals];
+        return ['details' => $rows, 'totals' => $totals];
     }
 
+    /**
+     * ✅ نوع مستند الفاتورة حسب النوع (pure / worked / gold)
+     */
     private function resolveSalesDocType(string $goldType): ?DocumentType
     {
         if ($goldType === 'pure') {
             return DocumentType::where('type_code', 'PURE_SALE')->first()
+                ?? DocumentType::where('type_code', 'SALE')->first();
+        }
+        if (in_array($goldType, ['gold', 'scrap'], true)) {
+            return DocumentType::where('type_code', 'GOLD_SALE')->first()
+                ?? DocumentType::where('type_code', 'WORKED_SALE')->first()
                 ?? DocumentType::where('type_code', 'SALE')->first();
         }
         return DocumentType::where('type_code', 'WORKED_SALE')->first()
@@ -607,10 +768,4 @@ class SalesInvoiceController extends Controller
             'total_remaining'       => round($invoices->sum('remaining_amount'), 2),
         ];
     }
-
-
-
-
-
-
 }
