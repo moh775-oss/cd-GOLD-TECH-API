@@ -22,9 +22,32 @@ class ReportController extends Controller
             $dateFrom  = $request->input('date_from');
             $dateTo    = $request->input('date_to');
 
-            $settings = $this->getCompanySettings($companyId);
-            $karatsMap = $this->getKaratsMap($companyId);
+            $settings    = $this->getCompanySettings($companyId);
+            $karatsMap   = $this->getKaratsMap($companyId);
             $contactsMap = $this->getContactsMap($companyId);
+            $settlement  = $this->getSettlementAccountsMap($companyId);
+
+            $salesCoveredByKarat = ($mode === 'all' || $mode === 'sales')
+                ? $this->fetchCoveredWeightByKarat(
+                    $companyId,
+                    $branchId,
+                    $dateFrom,
+                    $dateTo,
+                    $settlement['sales_gold_account_id'],
+                    'debit'
+                )
+                : [];
+
+            $purchaseCoveredByKarat = ($mode === 'all' || $mode === 'purchases')
+                ? $this->fetchCoveredWeightByKarat(
+                    $companyId,
+                    $branchId,
+                    $dateFrom,
+                    $dateTo,
+                    $settlement['purchase_gold_account_id'],
+                    'credit'
+                )
+                : [];
 
             $salesRows = ($mode === 'all' || $mode === 'sales')
                 ? $this->fetchSalesClosings($companyId, $branchId, $dateFrom, $dateTo, $karatsMap, $contactsMap)
@@ -36,34 +59,28 @@ class ReportController extends Controller
 
             $merged = array_merge($salesRows, $purchaseRows);
 
-            $afterDays  = (int) ($settings->wage_notify_after_days ?? 0);
-            $afterHours = (int) ($settings->wage_notify_after_hours ?? 0);
+            $afterDays      = (int) ($settings->wage_notify_after_days ?? 0);
+            $afterHours     = (int) ($settings->wage_notify_after_hours ?? 0);
             $thresholdHours = ($afterDays * 24) + $afterHours;
-            $now = Carbon::now();
+            $now            = Carbon::now();
 
             $requiredWeight = 0.0;
-            $coveredWeight  = 0.0;
             $totalAmountSum = 0.0;
             $overdueCount   = 0;
             $byKarat        = [];
 
             foreach ($merged as $row) {
-                $weight   = (float) $row['weight'];
-                $amount   = (float) $row['total_amount'];
-                $isClosed = (bool) $row['is_closed'];
+                $weight = (float) $row['weight'];
+                $amount = (float) $row['total_amount'];
 
                 $totalAmountSum += $amount;
-                if ($isClosed) {
-                    $coveredWeight += $weight;
-                } else {
-                    $requiredWeight += $weight;
-                }
+                $requiredWeight += $weight;
 
                 $ageHours = !empty($row['doc_date'])
                     ? Carbon::parse($row['doc_date'])->diffInHours($now, false)
                     : 0;
 
-                $isOverdue = (!$isClosed && $thresholdHours > 0 && $ageHours >= max(0, $ageHours) && $ageHours >= $thresholdHours);
+                $isOverdue = ($thresholdHours > 0 && $ageHours >= max(0, $ageHours) && $ageHours >= $thresholdHours);
                 if ($isOverdue) {
                     $overdueCount++;
                 }
@@ -78,6 +95,7 @@ class ReportController extends Controller
                         'karat_name'      => $kName,
                         'required_weight' => 0.0,
                         'covered_weight'  => 0.0,
+                        'remaining_weight'=> 0.0,
                         'total_weight'    => 0.0,
                         'total_amount'    => 0.0,
                         'count'           => 0,
@@ -87,15 +105,10 @@ class ReportController extends Controller
                     ];
                 }
 
-                $byKarat[$kId]['total_weight'] += $weight;
-                $byKarat[$kId]['total_amount'] += $amount;
+                $byKarat[$kId]['total_weight']    += $weight;
+                $byKarat[$kId]['required_weight'] += $weight;
+                $byKarat[$kId]['total_amount']    += $amount;
                 $byKarat[$kId]['count']++;
-
-                if (!$isClosed) {
-                    $byKarat[$kId]['required_weight'] += $weight;
-                } else {
-                    $byKarat[$kId]['covered_weight'] += $weight;
-                }
 
                 if (!empty($row['doc_date']) && (empty($byKarat[$kId]['latest_date']) || $row['doc_date'] > $byKarat[$kId]['latest_date'])) {
                     $byKarat[$kId]['latest_date']  = $row['doc_date'];
@@ -104,33 +117,88 @@ class ReportController extends Controller
                 }
             }
 
+            // دمج أي عيارات لها حركة تغطية في القيود حتى لو لم تظهر في صفوف الإغلاق
+            $allKaratKeys = array_unique(array_merge(
+                array_keys($byKarat),
+                array_keys($salesCoveredByKarat),
+                array_keys($purchaseCoveredByKarat)
+            ));
+
+            foreach ($allKaratKeys as $kKey) {
+                $salesCov = (float) ($salesCoveredByKarat[$kKey] ?? 0.0);
+                $purCov   = (float) ($purchaseCoveredByKarat[$kKey] ?? 0.0);
+                $covW     = round($salesCov + $purCov, 3);
+
+                if (!isset($byKarat[$kKey])) {
+                    $numericKId = is_numeric($kKey) ? (int) $kKey : null;
+                    $byKarat[$kKey] = [
+                        'key'              => (string) $kKey,
+                        'karat_id'         => $numericKId,
+                        'karat_name'       => $karatsMap[$numericKId] ?? ($numericKId ? "عيار {$numericKId}" : 'غير محدد'),
+                        'required_weight'  => 0.0,
+                        'covered_weight'   => $covW,
+                        'remaining_weight' => 0.0,
+                        'total_weight'     => $covW,
+                        'total_amount'     => 0.0,
+                        'count'            => 0,
+                        'latest_date'      => null,
+                        'contact_name'     => '',
+                        'gram_price'       => 0,
+                    ];
+                } else {
+                    $byKarat[$kKey]['covered_weight']   = $covW;
+                    $byKarat[$kKey]['remaining_weight'] = round(max((float) $byKarat[$kKey]['required_weight'] - $covW, 0), 3);
+                }
+            }
+
             $karatList = array_values($byKarat);
+            foreach ($karatList as &$item) {
+                $item['required_weight']  = round((float) $item['required_weight'], 3);
+                $item['covered_weight']   = round((float) $item['covered_weight'], 3);
+                $item['remaining_weight'] = round(max($item['required_weight'] - $item['covered_weight'], 0), 3);
+                $item['total_weight']     = round((float) $item['total_weight'], 3);
+                $item['total_amount']     = round((float) $item['total_amount'], 2);
+            }
+            unset($item);
+
             usort($karatList, function ($a, $b) {
                 if ($b['required_weight'] !== $a['required_weight']) {
                     return $b['required_weight'] <=> $a['required_weight'];
                 }
-                return $b['total_weight'] <=> $a['total_weight'];
+                return $b['covered_weight'] <=> $a['covered_weight'];
             });
 
-            $salesWeightSum = array_reduce($salesRows, fn($carry, $r) => $carry + (float) $r['weight'], 0.0);
+            $coveredWeight   = round(array_reduce($karatList, fn($carry, $k) => $carry + (float) $k['covered_weight'], 0.0), 3);
+            $remainingWeight = round(max($requiredWeight - $coveredWeight, 0), 3);
+
+            $salesWeightSum    = array_reduce($salesRows, fn($carry, $r) => $carry + (float) $r['weight'], 0.0);
             $purchaseWeightSum = array_reduce($purchaseRows, fn($carry, $r) => $carry + (float) $r['weight'], 0.0);
+
+            $availableKarats = [];
+            foreach ($karatsMap as $id => $name) {
+                $availableKarats[] = [
+                    'id'   => $id,
+                    'name' => $name,
+                ];
+            }
 
             return response()->json([
                 'success' => true,
                 'data' => [
                     'summary' => [
                         'required_weight'  => round($requiredWeight, 3),
-                        'covered_weight'   => round($coveredWeight, 3),
-                        'remaining_weight' => round(max($requiredWeight, 0), 3),
+                        'covered_weight'   => $coveredWeight,
+                        'remaining_weight' => $remainingWeight,
                         'total_amount'     => round($totalAmountSum, 2),
                         'operations_count' => count($merged),
                         'overdue_count'    => $overdueCount,
                         'sales_weight'     => round($salesWeightSum, 3),
                         'purchase_weight'  => round($purchaseWeightSum, 3),
                     ],
-                    'by_karat'   => $karatList,
-                    'operations' => $merged,
-                    'settings'   => [
+                    'by_karat'         => $karatList,
+                    'operations'       => $merged,
+                    'available_karats' => $availableKarats,
+                    'settings'         => [
                         'notifications_enabled'      => (bool) ($settings->notifications_enabled ?? false),
                         'notification_sound_enabled' => (bool) ($settings->notification_sound_enabled ?? false),
                         'wage_notifications_enabled' => (bool) ($settings->wage_notifications_enabled ?? false),
@@ -149,6 +217,107 @@ class ReportController extends Controller
                 'error'   => config('app.debug') ? $e->getMessage() : null,
             ], 500);
         }
+    }
+
+    /**
+     * ربط حسابات التسكير ذهب من company_account_mappings بمعرفات الحسابات account_id
+     */
+    protected function getSettlementAccountsMap($companyId): array
+    {
+        $result = [
+            'sales_gold_account_id'    => null,
+            'purchase_gold_account_id' => null,
+        ];
+
+        if (empty($companyId) || !Schema::hasTable('company_account_mappings') || !Schema::hasTable('accounts')) {
+            return $result;
+        }
+
+        $mapping = DB::table('company_account_mappings')
+            ->where('company_id', $companyId)
+            ->first();
+
+        if (!$mapping) {
+            return $result;
+        }
+
+        $saleAccNo     = trim((string) ($mapping->sale_gold_settlement_acc_no ?? ''));
+        $purchaseAccNo = trim((string) ($mapping->purchase_gold_settlement_acc_no ?? ''));
+
+        if ($saleAccNo !== '') {
+            $result['sales_gold_account_id'] = DB::table('accounts')
+                ->where('company_id', $companyId)
+                ->where('acc_no', $saleAccNo)
+                ->value('id');
+        }
+
+        if ($purchaseAccNo !== '') {
+            $result['purchase_gold_account_id'] = DB::table('accounts')
+                ->where('company_id', $companyId)
+                ->where('acc_no', $purchaseAccNo)
+                ->value('id');
+        }
+
+        return $result;
+    }
+
+    /**
+     * حساب الوزن المغطى عبر SUM من journal_entry_details لحساب التسكير ذهب حسب العيار
+     */
+    protected function fetchCoveredWeightByKarat(
+        $companyId,
+        $branchId,
+        $dateFrom,
+        $dateTo,
+        $accountId,
+        string $side = 'debit'
+    ): array {
+        if (
+            empty($accountId) ||
+            !Schema::hasTable('journal_entry_details') ||
+            !Schema::hasTable('journal_entries')
+        ) {
+            return [];
+        }
+
+        $column = $side === 'credit' ? 'jed.gold_credit' : 'jed.gold_debit';
+
+        $query = DB::table('journal_entry_details as jed')
+            ->join('journal_entries as je', 'je.id', '=', 'jed.journal_id')
+            ->where('jed.account_id', $accountId)
+            ->whereRaw("COALESCE({$column}, 0) > 0");
+
+        if (!empty($companyId) && Schema::hasColumn('journal_entry_details', 'company_id')) {
+            $query->where('jed.company_id', $companyId);
+        }
+        if (!empty($branchId) && Schema::hasColumn('journal_entry_details', 'branch_id')) {
+            $query->where('jed.branch_id', $branchId);
+        }
+        if (Schema::hasColumn('journal_entries', 'status')) {
+            $query->where('je.status', 'posted');
+        }
+        if (!empty($dateFrom) && Schema::hasColumn('journal_entries', 'journal_date')) {
+            $query->whereDate('je.journal_date', '>=', $dateFrom);
+        }
+        if (!empty($dateTo) && Schema::hasColumn('journal_entries', 'journal_date')) {
+            $query->whereDate('je.journal_date', '<=', $dateTo);
+        }
+
+        $rows = $query
+            ->select(
+                'jed.karat_id',
+                DB::raw("COALESCE(SUM({$column}), 0) as covered_sum")
+            )
+            ->groupBy('jed.karat_id')
+            ->get();
+
+        $map = [];
+        foreach ($rows as $r) {
+            $key = $r->karat_id ?? 'unknown';
+            $map[(string) $key] = round((float) ($r->covered_sum ?? 0), 3);
+        }
+
+        return $map;
     }
 
     /**
@@ -331,8 +500,4 @@ class ReportController extends Controller
 
         return $query->pluck('name', 'id')->all();
     }
-
-    // =========================================================================
-    // أضف دوالك الإضافية في ReportController هنا بنفس الأسلوب
-    // =========================================================================
 }
